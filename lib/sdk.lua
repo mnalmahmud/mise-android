@@ -1,172 +1,180 @@
 local common = require("common")
-local catalog = require("catalog")
-local xml = require("xml")
 local file = require("file")
 local json = require("json")
+local installer = require("installer")
 local M = {}
-local record_name = ".mise-android-package.json"
+local manifest = "/.mise-android.json"
 
-function M.data_dir()
-	local directory = os.getenv("MISE_DATA_DIR")
-		or (
-			(os.getenv("XDG_DATA_HOME") or (assert(os.getenv("HOME"), "HOME is required") .. "/.local/share"))
-			.. "/mise"
-		)
-	if directory:sub(1, 1) ~= "/" then
-		error("mise's data folder must be an absolute path")
-	end
-	return directory:gsub("/+$", "")
+local function data()
+	local base = os.getenv("MISE_DATA_DIR")
+		or ((os.getenv("XDG_DATA_HOME") or (assert(os.getenv("HOME")) .. "/.local/share")) .. "/mise")
+	assert(base:sub(1, 1) == "/", "mise's data folder must be absolute")
+	return base .. "/android"
 end
 
-function M.root()
-	return M.data_dir() .. "/android/sdk"
+function M.check_path(ctx)
+	local path = ctx.install_path
+	assert(path and path:sub(1, 1) == "/", "Expected an absolute mise installation path")
+	local id = path:match("/([%w_%-]+%-%w+)$")
+	assert(id, 'Set experimental = true and install_layout = "identity" in mise settings')
+	return data() .. "/paths/" .. id
 end
 
-function M.changed()
-	-- mise caches hook results against its data folder's modification time.
-	common.exec({ "touch", M.data_dir() })
+local function link(target, path)
+	common.mkdir(assert(path:match("^(.*)/[^/]+$")))
+	common.exec({ "ln", "-s", target, path })
 end
 
-function M.read(directory, path)
-	common.package(path)
-	if not file.exists(directory .. "/source.properties") then
-		return nil
-	end
-	local revision
-	for line in common.read(directory .. "/source.properties"):gmatch("[^\r\n]+") do
-		local value = line:match("^%s*Pkg%.Revision%s*=%s*(.-)%s*$")
-		if value then
-			-- Repository XML represents previews by ordinal, including NDK beta builds.
-			revision = common.revision(value):gsub("%-%a+%.", "-rc.")
-		end
-	end
-	if not revision then
-		error("Installed package has no version: " .. path)
-	end
-	local dependencies = {}
-	if file.exists(directory .. "/package.xml") then
-		local root = xml.parse(common.read(directory .. "/package.xml"))
-		local node = root.name == "localPackage" and root or xml.child(root, "localPackage")
-		if not node or (node.attrs.path or ""):gsub(";", "/") ~= path then
-			error("Installed package has the wrong name: " .. path)
-		end
-		dependencies = catalog.dependencies(node)
-	end
-	return { package = path, revision = revision, dependencies = dependencies }
+-- Include the archive digest so different hosts and repositories can coexist.
+local function location(name, key)
+	assert(key:match("^[%w%.%-]+%-%x+$"), "Invalid package record")
+	return data() .. "/packages/" .. common.package(name) .. "/" .. key
 end
 
-function M.installed(path)
-	return M.read(M.root() .. "/" .. common.package(path), path)
+local function records(root)
+	return json.decode(common.read(root .. manifest))
 end
 
-function M.packages(excluded)
-	local result = {}
-	local function visit(directory, path, depth)
-		if path ~= "" and file.exists(directory .. "/source.properties") then
-			if not excluded[path] then
-				result[#result + 1] = M.installed(path)
-			end
-		elseif depth < 4 and common.is_dir(directory) then
-			for _, child in ipairs(file.list(directory)) do
-				local name = child:match("([^/]+)$")
-				if name:match("^[%w_][%w_.+%-]*$") and name ~= "licenses" and common.is_dir(child) then
-					visit(child, path == "" and name or path .. "/" .. name, depth + 1)
+-- Each stable PATH link also points to the package list of a live installation.
+local function release(unused)
+	local paths = data() .. "/paths"
+	if file.exists(paths) then
+		for _, path in ipairs(file.list(paths)) do
+			if file.exists(path .. manifest) then
+				for name, key in pairs(records(path)) do
+					if unused[name] == key then
+						unused[name] = nil
+					end
 				end
 			end
 		end
 	end
-	visit(M.root(), "", 0)
-	return result
-end
-
-function M.verify(package, minimum)
-	local actual = M.installed(package.package)
-	if
-		not actual
-		or (minimum and common.less(actual.revision, package.revision))
-		or (not minimum and actual.revision ~= package.revision)
-	then
-		error(
-			"Expected "
-				.. package.package
-				.. "@"
-				.. package.revision
-				.. ", found "
-				.. (actual and actual.revision or "missing")
-				.. "; run mise install --force for this tool"
-		)
-	end
-	return actual
-end
-
-function M.save(ctx, options, package)
-	common.atomic(ctx.install_path .. "/" .. record_name, json.encode({
-		tool = ctx.tool,
-		version = common.revision(ctx.version),
-		channel = options.channel,
-		variant = options.variant,
-		arch = options.arch,
-		package = { package = package.package, revision = package.revision, dependencies = package.dependencies },
-	}) .. "\n")
-end
-
-function M.record(ctx)
-	local path = ctx.install_path .. "/" .. record_name
-	if not file.exists(path) then
-		return nil
-	end
-	local record = json.decode(common.read(path))
-	if
-		type(record) ~= "table"
-		or record.tool ~= ctx.tool
-		or record.version ~= common.revision(ctx.version)
-		or type(record.package) ~= "table"
-	then
-		error("Installation record does not match this tool; reinstall it")
-	end
-	common.package(record.package.package)
-	common.revision(record.package.revision)
-	return record
-end
-
-function M.verify_dependencies(package, seen)
-	seen = seen or {}
-	if seen[package.package] then
-		return
-	end
-	seen[package.package] = true
-	for _, dependency in ipairs(package.dependencies or {}) do
-		M.verify_dependencies(M.verify(dependency, true), seen)
-	end
-end
-
-function M.environment(ctx, options)
-	local record = assert(M.record(ctx), "Installation record is missing; reinstall this tool")
-	if record.channel ~= options.channel or record.variant ~= options.variant or record.arch ~= options.arch then
-		error("Android settings changed; run mise install --force for this tool")
-	end
-	local actual = M.verify(record.package)
-	M.verify_dependencies(record.package)
-	M.verify_dependencies(actual)
-	local root = M.root()
-	local values = { { key = "ANDROID_HOME", value = root } }
-	local function path(value)
-		if common.is_dir(value) then
-			values[#values + 1] = { key = "PATH", value = value }
+	for name, key in pairs(unused) do
+		local dir = location(name, key)
+		if file.exists(dir) then
+			common.exec({ "chmod", "-R", "u+w", dir })
+			common.remove(dir)
 		end
 	end
-	path(root .. "/platform-tools")
-	path(root .. "/emulator")
-	local family = actual.package:match("^[^/]+")
-	if family == "ndk" then
-		values[#values + 1] = { key = "ANDROID_NDK_HOME", value = root .. "/" .. actual.package }
-		path(root .. "/" .. actual.package)
-	elseif family == "build-tools" then
-		path(root .. "/" .. actual.package)
-	elseif family == "cmake" or family == "cmdline-tools" then
-		path(root .. "/" .. actual.package .. "/bin")
-	end
-	return { env_vars = values }
 end
 
+local function attach(root, package, source)
+	local target = root .. "/" .. package.package
+	if package.package:match("^cmdline%-tools/") then
+		-- Google resolves the SDK relative to the physical launcher directory.
+		common.mkdir(target)
+		for _, entry in ipairs(file.list(source)) do
+			local name = entry:match("([^/]+)$")
+			if name == "lib" then
+				link(entry, target .. "/lib")
+			else
+				common.exec({ "cp", "-R", entry, target })
+			end
+		end
+		-- A reused package is read-only. Keep the copied launchers removable.
+		common.exec({ "chmod", "-R", "u+w", target .. "/bin" })
+		assert(
+			file.exists(target .. "/bin/sdkmanager") and file.exists(target .. "/lib"),
+			"Incomplete command-line tools"
+		)
+	else
+		link(source, target)
+	end
+end
+
+-- Only the lock holder uses this directory. Record the intended changes before
+-- publishing any package so a later process can clean up after a hard stop.
+local function recover(workspace)
+	if file.exists(workspace .. manifest) then
+		release(records(workspace))
+	end
+	if file.exists(workspace) then
+		common.remove(workspace)
+	end
+end
+
+function M.lock(timeout, run)
+	return require("lock").run(data() .. "/install.lock", timeout, function()
+		local workspace = data() .. "/staging"
+		recover(workspace)
+		local ok, message = pcall(run, workspace)
+		if not ok then
+			recover(workspace)
+			error(message)
+		end
+	end)
+end
+
+function M.install(ctx, packages, timeout, workspace)
+	local alias = M.check_path(ctx)
+	local root = ctx.install_path
+	local installed = {}
+	for name, package in pairs(packages) do
+		local key = common.revision(package.revision) .. "-" .. package.download.checksum:lower()
+		location(name, key)
+		installed[name] = key
+	end
+	common.atomic(workspace .. manifest, json.encode(installed))
+	for _, name in ipairs(common.keys(packages)) do
+		local package = packages[name]
+		local source = location(name, installed[name])
+		local created = installer.ensure(package, source, workspace, timeout)
+		installer.accept_license(package, workspace, root)
+		attach(root, package, source)
+		if created then
+			common.exec({ "chmod", "-R", "a-w", source }, timeout)
+		end
+	end
+	common.atomic(root .. manifest, json.encode(installed))
+	os.remove(alias)
+	link(root, alias)
+	common.remove(workspace)
+end
+
+function M.remove(ctx, workspace)
+	local alias = M.check_path(ctx)
+	if not file.exists(ctx.install_path .. manifest) then
+		return
+	end
+	common.atomic(workspace .. manifest, common.read(ctx.install_path .. manifest))
+	os.remove(alias)
+	recover(workspace)
+end
+
+function M.environment(ctx)
+	local alias = M.check_path(ctx)
+	local root = ctx.install_path
+	local env = {}
+	local function add(key, value)
+		env[#env + 1] = { key = key, value = value }
+	end
+	if ctx.tool == "sdk" then
+		add("ANDROID_HOME", root)
+	end
+	local packages = records(root)
+	for _, name in ipairs(common.keys(packages)) do
+		local key = packages[name]
+		local source = location(name, key)
+		assert(
+			file.exists(root .. "/" .. name .. "/source.properties"),
+			"Missing " .. name .. "; reinstall android:" .. ctx.tool
+		)
+		local family = name:match("^[^/]+")
+		if family == "ndk" then
+			add("ANDROID_NDK_HOME", source)
+		end
+		if family == "cmdline-tools" then
+			assert(
+				file.exists(alias .. "/" .. name .. "/lib"),
+				"Missing command-line tools; reinstall android:" .. ctx.tool
+			)
+			add("PATH", alias .. "/" .. name .. "/bin")
+		elseif family == "cmake" then
+			add("PATH", source .. "/bin")
+		elseif family == "build-tools" or family == "ndk" or family == "platform-tools" or family == "emulator" then
+			add("PATH", source)
+		end
+	end
+	return { env_vars = env }
+end
 return M

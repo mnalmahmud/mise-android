@@ -22,24 +22,6 @@ function M.package(value)
 	return value
 end
 
-function M.is_sdk(tool)
-	return tool == "sdk"
-end
-
-function M.tool(value)
-	M.package(value)
-	if value:match("^sdk/") then
-		error("Use android:sdk with the Android API level")
-	end
-	if value == "platforms" or value:match("^platforms/") then
-		error("Use android:sdk with the Android API level")
-	end
-	if value == "system-images" or value:match("^system%-images/") then
-		error("Use android:system-image with the Android API level")
-	end
-	return value
-end
-
 function M.image_arch(architecture)
 	local arch = ({ amd64 = "x86_64", x86_64 = "x86_64", arm64 = "arm64-v8a", aarch64 = "arm64-v8a" })[architecture]
 	if not arch then
@@ -147,7 +129,11 @@ function M.options(raw, tool)
 	end
 	local allowed = { channel = true, timeout = true, repository_url = true }
 	if tool == "system-image" then
-		allowed.variant, allowed.arch = true, true
+		allowed.variant, allowed.arch, allowed.api = true, true, true
+	elseif tool == "sdk" then
+		for _, key in ipairs({ "build_tools", "cmdline_tools", "ndk", "cmake", "emulator", "system_image" }) do
+			allowed[key] = true
+		end
 	end
 	for key in pairs(raw) do
 		if not allowed[key] then
@@ -181,6 +167,41 @@ function M.options(raw, tool)
 			error("arch must be x86, x86_64, arm64-v8a, or armeabi-v7a")
 		end
 		result.variant, result.arch = variant, arch
+		if raw.api ~= nil then
+			result.api = M.revision(raw.api)
+		end
+	elseif tool == "sdk" then
+		for _, key in ipairs({ "build_tools", "cmdline_tools", "ndk", "cmake", "emulator" }) do
+			local value = raw[key]
+			if value ~= nil then
+				result[key] = value == "latest" and value or M.revision(value)
+			end
+		end
+		result.images = {}
+		if raw.system_image ~= nil then
+			local images = raw.system_image
+			if type(images) ~= "table" or not images[1] then
+				images = { images }
+			end
+			for key in pairs(images) do
+				assert(type(key) == "number" and key >= 1 and key <= #images, "Expected a list of system images")
+			end
+			for _, entry in ipairs(images) do
+				if type(entry) == "string" then
+					entry = { variant = entry }
+				end
+				assert(type(entry) == "table" and next(entry), "Specify an image variant or API")
+				for key in pairs(entry) do
+					assert(
+						key == "variant" or key == "api" or key == "arch",
+						"Unknown image setting: " .. tostring(key)
+					)
+				end
+				local image = M.options(entry, "system-image")
+				image.channel, image.repository_url = channel, repository_url
+				result.images[#result.images + 1] = image
+			end
+		end
 	end
 	return result
 end

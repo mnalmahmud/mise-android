@@ -14,6 +14,9 @@ CATALOG = [
     ("ndk/30.0.1", "30.0.1"),
     ("ndk/31.0.1", "31.0.1-rc.2"),
     ("build-tools/36.0.0", "36.0.0"),
+    ("build-tools/37.0.0", "37.0.0"),
+    ("cmdline-tools/24.0", "24.0"),
+    ("cmake/3.22.1", "3.22.1"),
     ("platforms/android-36", "3"),
     ("platforms/android-37", "1"),
     ("system-images/android-36/google_apis/x86_64", "3"),
@@ -57,6 +60,11 @@ def create_archives(directory):
             archive.writestr("content/source.properties", f"Pkg.Revision={properties_revision}\n")
             archive.writestr("content/NOTICE.txt", LICENSE)
             executable = None
+            if package.startswith("cmdline-tools/"):
+                archive.writestr("content/lib/test.jar", "sample")
+                executable = "bin/sdkmanager"
+            if package.startswith("cmake/"):
+                executable = "bin/cmake"
             if package == "platform-tools":
                 executable = "adb"
             elif package == "emulator":

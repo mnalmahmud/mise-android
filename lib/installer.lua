@@ -1,5 +1,5 @@
 local common = require("common")
-local sdk = require("sdk")
+local xml = require("xml")
 local file = require("file")
 local M = {}
 
@@ -24,6 +24,7 @@ local function download(package, timeout)
 	if stat and stat.is_file and stat.size == item.size and common.digest(archive, item.checksum_type) == digest then
 		return archive
 	end
+	-- Separate mise data directories can share one archive cache.
 	local temporary = common.temp(directory)
 	local ok, message = pcall(function()
 		print("Downloading " .. item.url)
@@ -57,7 +58,7 @@ local function package_root(directory)
 	return assert(root, "Archive is missing Android source.properties")
 end
 
-local function accept_license(package, workspace)
+function M.accept_license(package, workspace, root)
 	local license = package.license
 	if not license then
 		return
@@ -68,7 +69,7 @@ local function accept_license(package, workspace)
 	local source = workspace .. "/license"
 	common.atomic(source, license.text)
 	local digest = common.digest(source, "sha1")
-	local path = sdk.root() .. "/licenses/" .. license.id
+	local path = root .. "/licenses/" .. license.id
 	local text = file.exists(path) and common.read(path) or ""
 	for line in text:gmatch("[^\r\n]+") do
 		if line == digest then
@@ -78,77 +79,40 @@ local function accept_license(package, workspace)
 	common.atomic(path, text .. ((text == "" or text:sub(-1) == "\n") and "" or "\n") .. digest .. "\n")
 end
 
-function M.install(packages, timeout)
-	local workspace = common.temp_dir(sdk.data_dir() .. "/android")
-	local prepared, changed = {}, {}
-	local ok, message = pcall(function()
-		for _, name in ipairs(common.keys(packages)) do
-			local package = packages[name]
-			local actual = sdk.installed(name)
-			if not actual or actual.revision ~= package.revision then
-				local archive = download(package, timeout)
-				local directory = workspace .. "/" .. (#prepared + 1)
-				print("unpack " .. name)
-				-- NDK ZIPs contain symbolic links that mise's extractor currently flattens.
-				common.exec({ "unzip", "-q", "-o", archive, "-d", directory }, timeout)
-				local root = package_root(directory)
-				local content = sdk.read(root, name)
-				if not content or content.revision ~= package.revision then
-					error(
-						"Expected "
-							.. name
-							.. "@"
-							.. package.revision
-							.. ", found "
-							.. (content and content.revision or "missing")
-					)
-				end
-				prepared[#prepared + 1] = { package = package, root = root, backup = directory .. ".previous" }
-				common.atomic(root .. "/package.xml", assert(package.metadata, "Missing Android package metadata"))
-			end
-		end
-		for _, entry in ipairs(prepared) do
-			local destination = sdk.root() .. "/" .. entry.package.package
-			common.mkdir(assert(destination:match("^(.*)/[^/]+$")))
-			local previous = file.exists(destination)
-			if previous then
-				assert(os.rename(destination, entry.backup))
-			end
-			changed[#changed + 1] = { destination = destination, backup = previous and entry.backup }
-			assert(os.rename(entry.root, destination))
-			accept_license(entry.package, workspace)
-		end
-		for _, package in pairs(packages) do
-			sdk.verify_dependencies(sdk.verify(package))
-		end
-	end)
-	if not ok then
-		for index = #changed, 1, -1 do
-			local entry = changed[index]
-			common.remove(entry.destination)
-			if entry.backup then
-				assert(os.rename(entry.backup, entry.destination))
-			end
-		end
-	end
-	common.remove(workspace)
-	if #changed > 0 then
-		sdk.changed()
-	end
-	if not ok then
-		error(message)
+local function verify(directory, package)
+	local properties = common.read(directory .. "/source.properties")
+	local value = ("\n" .. properties):match("[\r\n]%s*Pkg%.Revision%s*=%s*([^\r\n]+)")
+	-- Google's XML only records the preview ordinal, even for NDK beta builds.
+	local revision = value and common.revision(value):gsub("%-%a+%.", "-rc.")
+	assert(
+		revision == package.revision,
+		"Expected " .. package.package .. "@" .. package.revision .. ", found " .. tostring(revision)
+	)
+	if file.exists(directory .. "/package.xml") then
+		local root = xml.parse(common.read(directory .. "/package.xml"))
+		local node = root.name == "localPackage" and root or xml.child(root, "localPackage")
+		assert(
+			node and (node.attrs.path or ""):gsub(";", "/") == package.package,
+			"Installed package has the wrong name: " .. package.package
+		)
 	end
 end
 
-function M.remove(package)
-	local actual = sdk.installed(package.package)
-	if actual and actual.revision == package.revision then
-		local destination = sdk.root() .. "/" .. package.package
-		local trash = common.temp_dir(sdk.data_dir() .. "/android")
-		assert(os.rename(destination, trash .. "/package"))
-		sdk.changed()
-		common.remove(trash)
+function M.ensure(package, destination, workspace, timeout)
+	if file.exists(destination) then
+		verify(destination, package)
+		return false
 	end
+	local archive = download(package, timeout)
+	local directory = common.temp_dir(workspace)
+	print("Unpacking " .. package.package)
+	common.exec({ "unzip", "-q", "-o", archive, "-d", directory }, timeout)
+	local root = package_root(directory)
+	verify(root, package)
+	common.atomic(root .. "/package.xml", package.metadata)
+	common.mkdir(assert(destination:match("^(.*)/[^/]+$")))
+	assert(os.rename(root, destination))
+	return true
 end
 
 return M

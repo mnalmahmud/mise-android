@@ -1,9 +1,9 @@
 # Contributing
 
-## Checks
+## Run the checks
 
-Tests use Python and a real mise executable. They run the Lua checks through mise,
-using temporary folders, local package lists, and small ZIP archives.
+Use Python 3.10 or later for tests and mise 2026.10.19 or later for the Lua
+backend. Set `MISE_BIN` to test a particular mise executable.
 
 ```sh
 python3 -m venv .venv
@@ -14,62 +14,41 @@ python3 -m venv .venv
 mise exec stylua@2.5.2 -- stylua --check lib hooks metadata.lua tests/unit.lua
 ```
 
-Set `MISE_BIN` to test a particular mise executable. GitHub runs the checks on
-Linux and macOS with the oldest supported mise release and the current stable
-release.
+The tests link a copy of the plugin into a temporary mise installation.
+They use local XML and ZIP files and run the Lua checks inside mise.
+CI runs on Linux and macOS with the minimum and current stable mise versions.
 
-## Code layout
+## How installation works
 
-| Location | Purpose |
-| --- | --- |
-| `hooks/` | Receive calls from mise |
-| `lib/android.lua` | Resolve project requests and check dependency requirements |
-| `lib/sdk.lua` | Locate the SDK, read installed packages, save receipts, and return project paths |
-| `lib/installer.lua` | Verify archives, prepare packages, replace installed files, and remove packages |
-| `lib/lock.lua` | Keep SDK updates from overlapping and recover abandoned locks |
-| `lib/common.lua` | Check settings, compare versions, download files, and save records |
-| `lib/catalog.lua` | Read Google's package lists and select suitable versions |
-| `lib/xml.lua` | Read the XML used by the package lists |
-| `tests/unit.lua` | Check Lua behavior in mise's interpreter |
-| `tests/test_integration.py` | Test complete operations through mise |
-| `tests/data/` | Sample package lists and the ZIP archive generator |
+1. The hooks call `lib/android.lua` to select packages and check dependencies.
+   `lib/common.lua` validates settings. `lib/catalog.lua` and `lib/xml.lua`
+   read Google's package lists.
+2. `lib/installer.lua` checks archive sizes and digests, unpacks files and
+   writes Android metadata. Preserve Unix permissions and NDK symbolic links.
+3. `lib/sdk.lua` assembles the SDK inside mise's installation directory.
+   Each installation records its package versions and archive checksums.
+   `lib/lock.lua` serializes changes to shared files.
+4. Activation reads that installation's record. Use the actual installation
+   path for `ANDROID_HOME` and stable paths for commands. mise can redirect
+   version-based shortcuts when another project selects the same API level.
 
-## Making changes
+Google's launchers locate their SDK relative to their own directory. Keep
+the launchers in each SDK and share the libraries. The links under
+`android/paths` give each installation a stable command path and let removal
+check which packages other installations still use.
 
-Resolve project requests and check dependency minimums before downloading archives.
-Check installed versions and names before saving the tool's installation receipt.
+While holding the lock, the plugin saves the packages it plans to change in
+`android/staging`. After an interruption, the next install or removal checks
+those packages against live installations before cleaning up. Keep recovery
+inside the lock and out of activation.
 
-Keep all packages in mise's shared `android/sdk` folder. Read Google's package
-metadata for installed versions and dependencies. Each mise tool entry keeps a
-receipt for its requested package. Removing an old receipt should preserve a
-different version currently installed in a shared package location.
+## Test changes
 
-Activation reads package information and returns paths. Installation and removal
-invalidate mise's cached environment results after updating the SDK. Test a version
-change after activation has already populated that cache.
+For package selection, test host architecture, release channels, missing
+versions and minimum dependencies. Resolve conflicts before downloading ZIPs.
+For installation changes, test two projects with different options for the
+same API. Keep both environments active, remove one installation and run
+commands from the other.
 
-Cover package-list errors, preview releases, and downloads for different machines
-when changing version selection. Cover checksum failures, interrupted downloads,
-failed replacements, and overlapping installations when changing installation.
-Run the tests through mise after changing settings or hooks. mise passes simple
-settings as strings, including TOML numbers and booleans.
-
-## Local testing
-
-Link the checkout from a temporary project:
-
-```sh
-mise plugins link android /absolute/path/to/mise-android
-```
-
-Add the README's settings and tools to that project's `mise.toml`. mise 2026.10.19
-requires the link command for local testing. Use temporary mise data, cache, and
-state folders, following `tests/test_integration.py`.
-
-## Bug reports and changes
-
-Include your OS, mise version, relevant configuration, command, and error output
-in a bug report. Remove private values before sharing it.
-
-For a code change, explain the problem, resulting behavior, and checks performed.
-Update the README when the user-facing behavior changes.
+Include the OS, mise version, relevant configuration and command output in
+bug reports. Remove private paths and credentials before sharing logs.

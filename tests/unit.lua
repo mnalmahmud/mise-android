@@ -308,7 +308,7 @@ check("explicit emulator pins are checked before installation", function()
 		dependencies = { { package = "emulator", revision = "35.4.9" } },
 	}
 	local emulator = { package = "emulator", revision = "35.0.0" }
-	local explicit = { image = { package = image, options = {} }, emulator = { package = emulator, options = {} } }
+	local explicit = { [image.package] = image, emulator = emulator }
 	rejects(function()
 		android.preflight(explicit)
 	end)

@@ -6,7 +6,6 @@ local linux_native = { ndk = true, ["platform-tools"] = true, ["build-tools"] = 
 M.default_url = "https://dl.google.com/android/repository/repository2-3.xml"
 
 function M.repository_url(tool, options)
-	common.tool(tool)
 	if tool == "system-image" then
 		return options.repository_url
 			or (
@@ -89,7 +88,7 @@ function M.dependencies(node)
 end
 
 local function select_version(path, tool, options, architecture)
-	if common.is_sdk(tool) then
+	if tool == "sdk" then
 		local api = path:match("^platforms/android%-(%d[%d%.]*)$")
 		return api and common.revision(api) or nil
 	elseif tool == "system-image" then
@@ -106,7 +105,7 @@ local function select_version(path, tool, options, architecture)
 		if family == tool and version ~= "latest" then
 			return common.revision(version)
 		end
-	elseif path == tool then
+	elseif path == tool and not path:match("^platforms/") and not path:match("^system%-images/") then
 		return false
 	end
 end
@@ -174,7 +173,6 @@ local function metadata(root, node)
 end
 
 local function versions(root, tool, channel, system, architecture, url, options)
-	common.tool(tool)
 	if root.name ~= "sdk-repository" and root.name ~= "sdk-sys-img" then
 		error("Not an Android package list")
 	end
@@ -220,7 +218,7 @@ local function versions(root, tool, channel, system, architecture, url, options)
 							local previous = result[selected]
 							if previous then
 								if
-									(common.is_sdk(tool) or tool == "system-image")
+									(tool == "sdk" or tool == "system-image")
 									and previous.package == path
 									and previous.revision ~= actual
 								then
