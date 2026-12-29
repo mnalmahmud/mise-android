@@ -27,6 +27,9 @@ class LiveTests(MiseTestCase):
         aapt2 = self.mise("exec", "--", "aapt2", "version")
         self.assertIn("Android Asset Packaging Tool", aapt2.stdout + aapt2.stderr)
         self.assertTrue((self.sdk / "platforms/android-36/android.jar").is_file())
+        # Gradle looks for this value before it adds packages to the SDK.
+        accepted = (self.sdk / "licenses/android-sdk-license").read_text().split()
+        self.assertIn("24333f8a63b6825ea9c5514f83c2829b004d1fee", accepted)
         self.assertTrue((self.sdk / "sources/android-36/java/lang/Object.java").is_file())
         self.assertTrue((self.sdk / "skiaparser/3").is_dir())
         self.assertTrue((self.sdk / "extras/google/auto").is_dir())

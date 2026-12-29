@@ -403,7 +403,7 @@ class IntegrationTests(MiseTestCase):
         package = root.find("localPackage")
         self.assertTrue(package.attrib["path"].startswith("system-images;android-36;google_apis;"))
         self.assertEqual(package.find("dependencies/dependency").attrib["path"], "emulator")
-        expected = hashlib.sha1(sample.LICENSE.encode()).hexdigest()
+        expected = hashlib.sha1(sample.LICENSE_TEXT.encode()).hexdigest()
         self.assertIn(expected, (self.sdk / "licenses/test-license").read_text().splitlines())
 
     @unittest.skipIf(WINDOWS, "Uses Unix process groups")

@@ -32,7 +32,9 @@ CATALOG = [
     ("system-images/android-36/google_apis_playstore/x86_64", "2"),
 ]
 
-LICENSE = "Test SDK license: A & B < C.\n"
+LICENSE = "\n  Test SDK license:\n    A & B  < C.\n\n  Second part.\n"
+# Google's tools join wrapped lines before they compute a license's checksum.
+LICENSE_TEXT = "Test SDK license: A & B < C.\n\nSecond part."
 
 
 def dependencies(package):

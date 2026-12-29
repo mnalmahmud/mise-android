@@ -66,7 +66,14 @@ local function download(package)
 	return archive
 end
 
--- Android tools recognize a license by the SHA-1 of its text.
+-- Android tools recognize a license by the SHA-1 of its text, after joining wrapped lines.
+function M.license_text(text)
+	text = text:gsub("(%s)[ \t]+", "%1"):gsub("\n+", function(breaks)
+		return #breaks == 1 and " " or breaks
+	end)
+	return common.trim((text:gsub(" +", " ")))
+end
+
 function M.accept_licenses(packages, root)
 	local digests, files = {}, {}
 	for _, name in ipairs(common.keys(packages)) do
@@ -75,7 +82,7 @@ function M.accept_licenses(packages, root)
 			assert(license.text and license.text ~= "", "Package list is missing the license text for " .. name)
 			if not digests[license.text] then
 				local source = root .. "/" .. common.unique()
-				common.write(source, license.text)
+				common.write(source, M.license_text(license.text))
 				digests[license.text] = checksum.digest(source, "sha1")
 				common.remove(source)
 				files[license.id] = (files[license.id] or "") .. digests[license.text] .. "\n"
