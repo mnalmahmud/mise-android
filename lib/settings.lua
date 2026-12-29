@@ -3,7 +3,9 @@ local M = {}
 
 M.channels = { stable = 0, beta = 1, canary = 3 }
 local image_archs = { x86 = true, x86_64 = true, ["arm64-v8a"] = true, ["armeabi-v7a"] = true }
-local components = { "build_tools", "cmdline_tools", "ndk", "cmake", "emulator" }
+-- Settings that take one version or a list, and those Google offers one version of.
+local lists = { "build_tools", "cmdline_tools", "ndk", "cmake", "skiaparser", "platforms", "sources" }
+local singles = { "emulator", "desktop_head_unit" }
 
 local function check_keys(raw, names, kind)
 	local allowed = {}
@@ -54,14 +56,33 @@ local function images(raw)
 	return result
 end
 
+local function version(value, name)
+	assert(type(value) == "string", name .. " must be a version, such as " .. '"30.0.16248370"')
+	return value == "latest" and value or common.revision(value)
+end
+
+local function versions(raw, name)
+	raw = type(raw) == "table" and raw or { raw }
+	local result = {}
+	for key in pairs(raw) do
+		assert(type(key) == "number", name .. " must be a version or a list of versions")
+	end
+	for _, value in ipairs(raw) do
+		result[#result + 1] = version(value, name)
+	end
+	return result
+end
+
 function M.parse(raw, tool)
 	raw = raw == nil and {} or raw
 	assert(type(raw) == "table", "Tool settings must be a table")
 	local names = { "channel", "repository_url" }
 	if tool == "sdk" then
 		names[#names + 1] = "system_image"
-		for _, name in ipairs(components) do
-			names[#names + 1] = name
+		for _, group in ipairs({ lists, singles }) do
+			for _, name in ipairs(group) do
+				names[#names + 1] = name
+			end
 		end
 	end
 	check_keys(raw, names, "Android")
@@ -71,11 +92,18 @@ function M.parse(raw, tool)
 	local repository_url = raw.repository_url ~= nil and common.url(raw.repository_url) or nil
 	local result = { channel = channel, repository_url = repository_url }
 	if tool == "sdk" then
-		for _, name in ipairs(components) do
+		for _, name in ipairs(lists) do
 			local value = raw[name]
-			if value ~= nil then
-				result[name] = value == "latest" and value or common.revision(value)
+			-- mise passes true as a string when it lists versions.
+			local switch = name == "sources" and tostring(value)
+			if switch == "true" then
+				result[name] = true -- The SDK's own API level.
+			else
+				result[name] = switch == "false" and {} or versions(value, name)
 			end
+		end
+		for _, name in ipairs(singles) do
+			result[name] = raw[name] ~= nil and version(raw[name], name) or nil
 		end
 		result.images = images(raw.system_image)
 		for _, image in ipairs(result.images) do

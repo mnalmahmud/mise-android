@@ -1,15 +1,28 @@
 # mise-android
 
-Install Android SDKs and individual Android tools with [mise](https://mise.jdx.dev/).
+[![CI](https://github.com/mnalmahmud/mise-android/actions/workflows/ci.yml/badge.svg)](https://github.com/mnalmahmud/mise-android/actions/workflows/ci.yml)
 
-- Pin the SDK, NDK, Build Tools and emulator per project in `mise.toml`.
-- Get `ANDROID_HOME`, `ANDROID_NDK_HOME` and `PATH` set for you.
-- Store packages once, however many projects use them.
+Give every project its own Android SDK, installed by [mise](https://mise.jdx.dev/)
+from one line in `mise.toml`:
+
+```toml
+"android:sdk" = { version = "36", ndk = "30.0.16248370" }
+```
+
+- **Separate SDKs.** Changing one project's SDK never changes another's.
+- **No wasted disk space.** Packages that SDKs have in common are stored once.
+- **Nothing else to install.** You only need mise, on Linux, macOS or Windows.
+- **Checked downloads.** Packages come straight from Google and must match the
+  checksums in its package list.
+- **Ready to use.** `ANDROID_HOME`, `ANDROID_NDK_HOME` and `PATH` are set for you.
 
 ## Requirements
 
 - mise 2026.11.15 or later
-- Linux x64, Windows x64 or macOS
+- Linux x64, macOS, or Windows on x64 or ARM64
+
+On Windows ARM64, the tools run through Windows' x64 emulation. The Android
+Emulator needs an x64 processor, so it isn't available there.
 
 ## Get started
 
@@ -36,6 +49,13 @@ minimum_release_age_excludes = ["android:*"]
 "android:sdk" = "36"
 ```
 
+Read the [Android SDK terms](https://developer.android.com/studio/terms). If you
+agree, accept Google's licenses once for this computer:
+
+```sh
+mise set -g ANDROID_SDK_ACCEPT_LICENSES=1
+```
+
 Then install the SDK and try it:
 
 ```sh
@@ -46,9 +66,8 @@ mise exec -- adb version
 This installs the Android 36 platform, Build Tools, Platform Tools and
 Command-Line Tools.
 
-> [!IMPORTANT]
-> Installing a package records acceptance of its license. Review the
-> [Android SDK terms](https://developer.android.com/studio/terms) first.
+Nothing is downloaded until `ANDROID_SDK_ACCEPT_LICENSES` is `1`. In CI, set it as
+an environment variable.
 
 The plugin needs mise's experimental
 [identity layout](https://mise.jdx.dev/dev-tools/install-layout), which keeps
@@ -57,7 +76,7 @@ tool in the project. The release-age exclusion is optional. It silences warnings
 caused by Google's lists having no release dates.
 
 To stay on one version of the plugin, end both plugin URLs with a release tag,
-such as `#v0.2.0`.
+such as `#v0.4.0`.
 
 ## Choose tools
 
@@ -73,14 +92,32 @@ Replace the SDK entry in `[tools]` to add more tools:
 | `cmdline_tools` | Command-Line Tools | Newest |
 | `ndk` | NDK | Not installed |
 | `cmake` | CMake | Not installed |
+| `platforms` | More API levels to compile against | None |
+| `sources` | Android source code: `true` for the SDK's API level, or a list of levels | Not installed |
 | `emulator` | Emulator | Installed if a system image needs it |
 | `system_image` | [System images](#test-on-an-emulator) | Not installed |
+| `desktop_head_unit` | Android Auto test display | Not installed |
+| `skiaparser` | Layout Inspector's image server | Not installed |
 | `channel` | `"stable"`, `"beta"` or `"canary"` releases | `"stable"` |
 | `repository_url` | A trusted `https://` or local `file://` package list, also used for images | Google's lists |
 
-Tool settings take an exact version or `"latest"`. If no Build Tools release
-matches the API's major version, the newest one is used. Set `build_tools` when
-Gradle requires a particular version. Platform Tools are always the newest.
+Tools take an exact version or `"latest"`. If no Build Tools release matches the
+API's major version, the newest one is used. Set `build_tools` when Gradle requires
+a particular version. Platform Tools are always the newest.
+
+Settings other than `emulator` and `desktop_head_unit` also take a list. The first
+version is the one on `PATH` and in `ANDROID_NDK_HOME`:
+
+```toml
+[tools."android:sdk"]
+version = "36"
+platforms = ["35", "34"]
+sources = true
+ndk = ["30.0.16248370", "29.0.14206865"]
+```
+
+API levels can name an SDK extension, such as `"36-ext19"`. With `channel = "beta"`,
+they can also be a beta, such as `"38.0-beta2"`.
 
 ## Test on an emulator
 
@@ -106,7 +143,7 @@ Each image accepts:
 | Setting | Values | Default |
 | --- | --- | --- |
 | `api` | An API level | The SDK's API level |
-| `variant` | Such as `"google_apis"`, or `"google_apis_playstore"` for Google Play | `"google_apis"` |
+| `variant` | Such as `"google_apis"`, `"google_apis_playstore"` for Google Play, or `"google_apis_ps16k"` for 16 KB pages | `"google_apis"` |
 | `arch` | `"x86_64"`, `"arm64-v8a"`, `"x86"` or `"armeabi-v7a"` | Your CPU |
 
 ## Install individual tools
@@ -147,12 +184,13 @@ links, each SDK keeps its own copy.
 Don't edit files inside an SDK folder, because every SDK using that package would
 change. On Linux and macOS they are read-only. Change versions in `mise.toml`.
 
-Every download is checked against the checksum in Google's package list.
-
 ## Troubleshooting
 
 **`Set experimental = true and install_layout = "identity"`**: add both settings
 from [Get started](#get-started).
+
+**`These Android packages need you to accept`**: accept the licenses as shown in
+[Get started](#get-started).
 
 **`module 'checksum' not found`**: update mise to 2026.11.15 or later.
 

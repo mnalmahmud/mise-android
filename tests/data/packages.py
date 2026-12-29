@@ -19,6 +19,11 @@ CATALOG = [
     ("cmake/3.22.1", "3.22.1"),
     ("platforms/android-36", "3"),
     ("platforms/android-37", "1"),
+    ("platforms/android-36-ext19", "1"),
+    ("platforms/android-38.0-beta2", "2"),
+    ("sources/android-36", "1"),
+    ("sources/android-37", "1"),
+    ("extras/google/auto", "2.0"),
     ("system-images/android-36/google_apis/x86_64", "3"),
     ("system-images/android-36/google_apis/x86_64", "5"),
     ("system-images/android-36/google_apis/arm64-v8a", "5"),
@@ -69,6 +74,8 @@ def create_archives(directory):
                 executable = "adb"
             elif package == "emulator":
                 executable = "emulator"
+            elif package == "extras/google/auto":
+                executable = "desktop-head-unit"
             elif package.startswith("ndk/"):
                 executable = "ndk-build"
             if executable:

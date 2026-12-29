@@ -1,6 +1,8 @@
 """Check the plugin against Google's servers. Run with `mise run test:live`."""
 
-from harness import MiseTestCase
+import platform
+
+from harness import WINDOWS, MiseTestCase
 
 
 class LiveTests(MiseTestCase):
@@ -8,11 +10,14 @@ class LiveTests(MiseTestCase):
         super().setUp()
         self.config.write_text(
             '[settings]\nexperimental = true\ninstall_layout = "identity"\n'
-            '[tools]\n"android:sdk" = "36"\n'
+            '[tools]\n"android:sdk" = { version = "36", sources = true, skiaparser = "3", desktop_head_unit = "latest" }\n'
         )
 
     def test_package_lists(self):
-        for tool in ("sdk", "ndk", "platform-tools", "build-tools", "cmdline-tools", "emulator"):
+        tools = ["sdk", "ndk", "platform-tools", "build-tools", "cmdline-tools"]
+        if not (WINDOWS and platform.machine() == "ARM64"):
+            tools.append("emulator")
+        for tool in tools:
             with self.subTest(tool):
                 self.assertTrue(self.mise("ls-remote", f"android:{tool}").stdout.strip())
 
@@ -22,3 +27,6 @@ class LiveTests(MiseTestCase):
         aapt2 = self.mise("exec", "--", "aapt2", "version")
         self.assertIn("Android Asset Packaging Tool", aapt2.stdout + aapt2.stderr)
         self.assertTrue((self.sdk / "platforms/android-36/android.jar").is_file())
+        self.assertTrue((self.sdk / "sources/android-36/java/lang/Object.java").is_file())
+        self.assertTrue((self.sdk / "skiaparser/3").is_dir())
+        self.assertTrue((self.sdk / "extras/google/auto").is_dir())

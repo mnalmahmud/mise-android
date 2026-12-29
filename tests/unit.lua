@@ -155,10 +155,10 @@ check("SDK platform versions", function()
 	equal(values["36"].revision, "2")
 	equal(values["34"].revision, "3")
 end)
-check("raw platform and image tool names are rejected", function()
+check("only known tools can be requested", function()
 	for _, tool in ipairs({ "platforms/android-34", "system-images/android-36/google_apis/x86_64" }) do
 		rejects(function()
-			catalog.parse(sample, tool, "stable", "linux", "amd64")
+			android.versions({ tool = tool, options = {} })
 		end)
 	end
 end)
@@ -181,6 +181,53 @@ check("Windows downloads and file URLs", function()
 	assert(ndk.download.url:match("windows%.zip$"))
 	equal(common.local_path("file:///C:/a%20b.zip"), "C:/a b.zip")
 	equal(common.local_path("file:///a%20b.zip"), "/a b.zip")
+end)
+check("Windows on ARM uses x64 packages, except the emulator", function()
+	local function parse(tool, cpus)
+		local archives = ""
+		for _, cpu in ipairs(cpus) do
+			archives = archives
+				.. "<archive><host-os>windows</host-os><host-arch>"
+				.. cpu
+				.. "</host-arch><complete><url>"
+				.. cpu
+				.. ".zip</url></complete></archive>"
+		end
+		local data = '<sdk-repository><remotePackage path="'
+			.. tool
+			.. '"><revision><major>1</major></revision><archives>'
+			.. archives
+			.. "</archives></remotePackage></sdk-repository>"
+		return catalog.parse(data, tool, "stable", "windows", "arm64")["1"].download.url:match("[^/]+$")
+	end
+	equal(parse("platform-tools", { "x86", "x64" }), "x64.zip")
+	equal(parse("platform-tools", { "x64", "aarch64" }), "aarch64.zip")
+	rejects(function()
+		parse("emulator", { "x64" })
+	end)
+end)
+check("system images come from the list that holds their variant", function()
+	for variant, list in pairs({
+		["ai-glasses"] = "google_xr",
+		["android-automotive-distant-display-playstore"] = "android-automotive-distantdisplay",
+		["android-automotive-playstore-ps16k"] = "android-automotive",
+		["android-tv"] = "android-tv",
+		["android-wear-signed"] = "android-wear",
+		["android-xr-v3-playstore"] = "google_xr",
+		["google-tv-ps16k"] = "google-tv",
+		default = "android",
+		google_apis = "google_apis",
+		google_apis_playstore_ps16k = "google_apis_playstore",
+		google_apis_playstore_tablet = "google_playstore_tablet",
+	}) do
+		local url = catalog.repository_url("system-image", { variant = variant })
+		equal(url:match("/sys%-img/([^/]+)/sys%-img2%-3%.xml$"), list)
+	end
+end)
+check("API levels with a suffix", function()
+	equal(common.revision("36-ext19"), "36-ext.19")
+	assert(common.less("36", "36-ext19") and common.less("36-ext19", "36.1"))
+	assert(common.less("38.0-beta2", "38.0"))
 end)
 check("Linux NDK archives with omitted architecture require x64", function()
 	for _, tool in ipairs({ "ndk", "ndk/30.0.16248370" }) do

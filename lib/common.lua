@@ -32,7 +32,7 @@ function M.revision(value)
 		not base
 		or base:sub(-1) == "."
 		or base:find("..", 1, true)
-		or (kind and kind ~= "alpha" and kind ~= "beta" and kind ~= "rc")
+		or (kind and kind ~= "alpha" and kind ~= "beta" and kind ~= "rc" and kind ~= "ext")
 	then
 		error("Invalid Android version: " .. value)
 	end
@@ -61,7 +61,7 @@ function M.less(left, right)
 		for part in (base or normalized):gmatch("%d+") do
 			result[#result + 1] = tonumber(part)
 		end
-		return result, ({ alpha = 0, beta = 1, rc = 2 })[kind] or 3, tonumber(number) or 0
+		return result, ({ alpha = 0, beta = 1, rc = 2, ext = 4 })[kind] or 3, tonumber(number) or 0
 	end
 	local a, ak, an = parts(left)
 	local b, bk, bn = parts(right)

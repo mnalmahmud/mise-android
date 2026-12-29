@@ -3,20 +3,31 @@ local settings = require("settings")
 local xml = require("xml")
 local M = {}
 local repositories = {}
-local versioned = { ["build-tools"] = true, ["cmdline-tools"] = true, cmake = true, ndk = true }
+local versioned = { ["build-tools"] = true, ["cmdline-tools"] = true, cmake = true, ndk = true, skiaparser = true }
 local linux_native = { ndk = true, ["platform-tools"] = true, ["build-tools"] = true, cmake = true, emulator = true }
 M.default_url = "https://dl.google.com/android/repository/repository2-3.xml"
 
+-- Lists whose name differs from the image variants they hold.
+local image_lists = {
+	["ai-glasses"] = "google_xr",
+	["android-automotive-distant-display"] = "android-automotive-distantdisplay",
+	["android-xr-preview"] = "google_xr",
+	["android-xr-v3"] = "google_xr",
+	["google-xr"] = "google_xr",
+	default = "android",
+	google_apis_playstore_tablet = "google_playstore_tablet",
+}
+
 function M.repository_url(tool, options)
-	if tool == "system-image" then
+	if options.repository_url then
 		return options.repository_url
-			or (
-				"https://dl.google.com/android/repository/sys-img/"
-				.. (options.variant or "google_apis")
-				.. "/sys-img2-3.xml"
-			)
 	end
-	return options.repository_url or M.default_url
+	if tool == "system-image" then
+		local variant = options.variant or "google_apis"
+		local name = variant:gsub("[-_]ps16k$", ""):gsub("%-playstore$", ""):gsub("%-signed$", "")
+		return "https://dl.google.com/android/repository/sys-img/" .. (image_lists[name] or name) .. "/sys-img2-3.xml"
+	end
+	return M.default_url
 end
 
 local function archive(node, system, architecture, path)
@@ -25,6 +36,9 @@ local function archive(node, system, architecture, path)
 	if not node or not host or not arch then
 		return nil
 	end
+	-- Windows on ARM runs x64 programs, but the emulator needs an x64 processor.
+	local emulated = host == "windows" and arch == "aarch64" and not path:match("^emulator") and "x64"
+	local fallback
 	for _, item in ipairs(node.children) do
 		if item.name == "archive" then
 			local os_name, cpu, bits =
@@ -33,14 +47,22 @@ local function archive(node, system, architecture, path)
 			if cpu == "" and os_name == "linux" and linux_native[path:match("^[^/]+")] then
 				cpu = "x64"
 			end
-			if (os_name == "" or os_name == host) and (cpu == "" or cpu == arch) and (bits == "" or bits == "64") then
+			if
+				(os_name == "" or os_name == host)
+				and (cpu == "" or cpu == arch or cpu == emulated)
+				and (bits == "" or bits == "64")
+			then
 				local complete = xml.child(item, "complete")
 				if complete and xml.text(complete, "url") ~= "" then
-					return complete
+					if cpu ~= emulated then
+						return complete
+					end
+					fallback = fallback or complete
 				end
 			end
 		end
 	end
+	return fallback
 end
 
 local function package_revision(node, path)
@@ -89,18 +111,25 @@ function M.dependencies(node)
 	return result
 end
 
+-- Accept levels such as 36, 36-ext19 and 38.0-beta2, but not codenames or daily builds.
+local function api_level(name)
+	if name and (name:match("^%d[%d.]*$") or name:match("^%d[%d.]*%-%a+%d+$")) then
+		return common.revision(name)
+	end
+end
+
 local function select_version(path, tool, options, architecture)
-	if tool == "sdk" then
-		local api = path:match("^platforms/android%-(%d[%d%.]*)$")
-		return api and common.revision(api) or nil
+	if tool == "sdk" or tool == "sources" then
+		local family = tool == "sdk" and "platforms" or tool
+		return api_level(path:match("^" .. family .. "/android%-([^/]+)$"))
 	elseif tool == "system-image" then
-		local api, variant, arch = path:match("^system%-images/android%-(%d[%d%.]*)/([^/]+)/([^/]+)$")
+		local api, variant, arch = path:match("^system%-images/android%-([^/]+)/([^/]+)/([^/]+)$")
 		if
 			api
 			and variant == (options.variant or "google_apis")
 			and arch == (options.arch or settings.image_arch(architecture))
 		then
-			return common.revision(api)
+			return api_level(api)
 		end
 	elseif versioned[tool] then
 		local family, version = path:match("^([^/]+)/([^/]+)$")
@@ -181,7 +210,8 @@ local function release(node, path, selected, channel)
 		return nil
 	end
 	local revision = package_revision(xml.child(node, "revision"), path)
-	local preview = revision:match("%-.*$")
+	-- Google lists beta API levels as stable.
+	local preview = revision:match("%-.*$") or (selected and selected:match("%-beta.*$"))
 	if preview and channel == "stable" then
 		return nil
 	end
@@ -218,7 +248,7 @@ local function prefer(previous, package, tool)
 		return package
 	end
 	if previous.package == package.package then
-		if (tool == "sdk" or tool == "system-image") and previous.revision ~= package.revision then
+		if (tool == "sdk" or tool == "sources" or tool == "system-image") and previous.revision ~= package.revision then
 			return common.less(previous.revision, package.revision) and package or previous
 		end
 		if

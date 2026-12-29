@@ -52,6 +52,7 @@ class MiseTestCase(unittest.TestCase):
             "MISE_STATE_DIR": str(self.root / "state"),
             "MISE_TRUSTED_CONFIG_PATHS": str(self.root),
             "MISE_YES": "1",
+            "ANDROID_SDK_ACCEPT_LICENSES": "1",
             "MISE_BIN": str(Path(MISE).resolve()),
         }
         Path(self.environment["HOME"]).mkdir()

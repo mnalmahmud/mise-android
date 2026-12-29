@@ -80,6 +80,7 @@ rewrites `PATH` entries to a version link that another project can redirect, so
 **Windows.** Installations use junctions instead of symbolic links, which need
 extra rights. PowerShell creates and counts the hard links, because mise's Lua
 modules can't. Each call starts a new process, so packages are linked in batches.
+ARM64 uses Google's x64 packages, except the emulator, until it offers native ones.
 
 **What mise provides.** mise runs identical installations one at a time and
 clears interrupted ones before retrying. The plugin relies on both, and the

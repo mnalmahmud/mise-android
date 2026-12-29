@@ -16,7 +16,7 @@ local function request(ctx)
 	assert(M.tools[ctx.tool], "Unknown Android tool: " .. tostring(ctx.tool))
 	local system, arch = RUNTIME.osType, RUNTIME.archType
 	assert(
-		system == "linux" or system == "darwin" or (system == "windows" and arch == "amd64"),
+		system == "linux" or system == "darwin" or system == "windows",
 		"Android tools are not available for " .. system .. " " .. arch
 	)
 	return settings.parse(ctx.options, ctx.tool)
@@ -37,7 +37,9 @@ function M.plan(tool, version, options, major)
 	if version == "latest" then
 		version = latest(available, major) or latest(available)
 	end
-	return assert(available[version], "Package list does not offer " .. tool .. "@" .. tostring(version))
+	local package = available[version]
+	assert(package, "Package list does not offer " .. tool .. "@" .. tostring(version))
+	return package
 end
 
 function M.preflight(packages, options)
@@ -64,19 +66,32 @@ end
 local function resolve(ctx, options)
 	local packages = {}
 	local api = common.revision(ctx.version)
-	local function add(package)
+	local function add(package, files_only)
 		assert(not packages[package.package], "Duplicate package: " .. package.package)
+		package.files_only = files_only
 		packages[package.package] = package
+	end
+	-- The first version listed is the one that runs. Others only add files.
+	local function add_versions(tool, versions, major)
+		for index, version in ipairs(versions) do
+			add(M.plan(tool, version, options, major), index > 1)
+		end
 	end
 	add(M.plan(ctx.tool, api, options))
 	if ctx.tool == "sdk" then
+		local function default(versions)
+			return versions[1] and versions or { "latest" }
+		end
 		add(M.plan("platform-tools", "latest", options))
-		add(M.plan("build-tools", options.build_tools or "latest", options, api:match("^%d+")))
-		add(M.plan("cmdline-tools", options.cmdline_tools or "latest", options))
-		for _, tool in ipairs({ "ndk", "cmake", "emulator" }) do
-			if options[tool] then
-				add(M.plan(tool, options[tool], options))
-			end
+		add_versions("build-tools", default(options.build_tools), api:match("^%d+"))
+		add_versions("cmdline-tools", default(options.cmdline_tools))
+		add_versions("ndk", options.ndk)
+		add_versions("cmake", options.cmake)
+		add_versions("skiaparser", options.skiaparser)
+		add_versions("sdk", options.platforms)
+		add_versions("sources", options.sources == true and { (api:gsub("%-ext.*", "")) } or options.sources)
+		for tool, version in pairs({ emulator = options.emulator, ["extras/google/auto"] = options.desktop_head_unit }) do
+			add(M.plan(tool, version, options))
 		end
 		for _, image in ipairs(options.images) do
 			add(M.plan("system-image", image.api or api, image))
@@ -85,9 +100,34 @@ local function resolve(ctx, options)
 	return M.preflight(packages, options)
 end
 
+-- Only the user can agree to a license, so installing needs their consent.
+local function check_consent(packages)
+	local licenses = {}
+	for _, package in pairs(packages) do
+		if package.license then
+			licenses[package.license.id] = true
+		end
+	end
+	if next(licenses) and os.getenv("ANDROID_SDK_ACCEPT_LICENSES") ~= "1" then
+		error(
+			"These Android packages need you to accept: "
+				.. table.concat(common.keys(licenses), ", ")
+				.. "\nRead https://developer.android.com/studio/terms and, if you agree, run this and install again:\n"
+				.. "mise set -g ANDROID_SDK_ACCEPT_LICENSES=1",
+			0
+		)
+	end
+end
+
 function M.versions(ctx)
 	local options = request(ctx)
-	local versions = common.keys(catalog.versions(ctx.tool, options))
+	local versions = {}
+	for version in pairs(catalog.versions(ctx.tool, options)) do
+		-- mise would pick an SDK extension such as 36-ext.19 as the latest API level.
+		if not version:find("-ext", 1, true) then
+			versions[#versions + 1] = version
+		end
+	end
 	table.sort(versions, common.less)
 	return { versions = versions }
 end
@@ -96,7 +136,9 @@ function M.install(ctx)
 	local options = request(ctx)
 	local sdk = require("sdk")
 	sdk.locate(ctx) -- Check the install layout before fetching anything.
-	sdk.install(ctx, resolve(ctx, options))
+	local packages = resolve(ctx, options)
+	check_consent(packages)
+	sdk.install(ctx, packages)
 	return {}
 end
 

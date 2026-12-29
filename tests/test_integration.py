@@ -1,6 +1,7 @@
 """Install, activate and remove packages through a real mise binary."""
 
 import hashlib
+import json
 import os
 import shutil
 import signal
@@ -209,12 +210,89 @@ class IntegrationTests(MiseTestCase):
             ).read_text(),
         )
 
+    def test_several_versions(self):
+        self.configure(
+            platforms=["37"],
+            sources=["36", "37"],
+            ndk=["29.0.1", "30.0.1"],
+            build_tools=["36.0.0", "37.0.0"],
+            desktop_head_unit="latest",
+        )
+        self.mise("install")
+        root, env = self.sdk, self.environment_values()
+        for name in (
+            "platforms/android-36",
+            "platforms/android-37",
+            "sources/android-36",
+            "sources/android-37",
+            "ndk/30.0.1",
+        ):
+            self.assertTrue((root / name / "source.properties").is_file(), name)
+        # The first version listed is the one that runs.
+        self.assertTrue(Path(env["ANDROID_NDK_HOME"]).samefile(root / "ndk/29.0.1"))
+        for name in ("30.0.1", "37.0.0"):
+            self.assertNotIn(name, env["PATH"])
+        self.assertIn("36.0.0", env["PATH"])
+        self.assertIn("2.0", self.mise("exec", "--", "desktop-head-unit").stdout)
+        self.assertEqual(env["ANDROID_SDK_ROOT"], env["ANDROID_HOME"])
+        self.configure(sources=True)
+        self.mise("install")
+        self.assertEqual([p.name for p in (self.sdk / "sources").iterdir()], ["android-36"])
+
+    def test_extension_and_beta_api_levels(self):
+        listed = self.mise("ls-remote", "android:sdk").stdout.split()
+        self.assertEqual(listed, ["36", "37"])
+        self.write_config({"sdk": {"version": "36-ext19", "sources": True}})
+        self.mise("install")
+        self.assertTrue((self.sdk / "platforms/android-36-ext19").is_dir())
+        self.assertTrue((self.sdk / "sources/android-36").is_dir())
+        self.configure(platforms="38.0-beta2")
+        self.assertIn("does not offer", self.mise("install", check=False).stderr)
+        self.configure(platforms="38.0-beta2", channel="beta")
+        self.mise("install")
+        self.assertTrue((self.sdk / "platforms/android-38.0-beta2").is_dir())
+
+    def test_license_needs_consent(self):
+        self.configure()
+        for value in (None, "0"):
+            self.environment.pop("ANDROID_SDK_ACCEPT_LICENSES", None)
+            if value:
+                self.environment["ANDROID_SDK_ACCEPT_LICENSES"] = value
+            result = self.mise("install", check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("test-license", result.stderr)
+            self.assertIn("ANDROID_SDK_ACCEPT_LICENSES", result.stderr)
+        self.assertFalse(self.calls())
+        self.assertFalse(self.stored())
+        # The error message suggests this command.
+        self.environment.pop("ANDROID_SDK_ACCEPT_LICENSES")
+        self.mise("set", "-g", "ANDROID_SDK_ACCEPT_LICENSES=1")
+        self.mise("install")
+        # Using and removing an installed SDK needs no consent.
+        self.mise("unset", "-g", "ANDROID_SDK_ACCEPT_LICENSES")
+        self.assertIn("37.0.1", self.mise("exec", "--", "adb").stdout)
+        self.mise("uninstall", "android:sdk")
+
+    def test_older_records_still_activate(self):
+        self.configure(ndk="30.0.1")
+        self.mise("install")
+        record = self.sdk / ".mise-android.json"
+        names = dict.fromkeys(json.loads(record.read_text()), "key")
+        record.write_text(json.dumps(names))
+        self.mise("cache", "clear")
+        self.assertIn("ANDROID_NDK_HOME", self.environment_values())
+        self.assertIn("37.0.1", self.mise("exec", "--", "adb").stdout)
+
     def test_invalid_settings(self):
         for option in [
             {"platform_tools": "latest"},
             {"platforms": ["35"]},
-            {"ndk": ["30", "29"]},
+            {"platforms": ["36"]},
+            {"ndk": ["30.0.1", "30.0.1"]},
+            {"ndk": [30]},
+            {"emulator": ["35.0.0"]},
             {"system_image": {"revision": "4"}},
+            {"sources": "../36"},
             {"system_image": {"variant": "unknown"}},
         ]:
             self.configure(**option)

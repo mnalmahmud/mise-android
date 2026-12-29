@@ -12,6 +12,7 @@ local path_folders = {
 	["platform-tools"] = "",
 	cmake = "/bin",
 	emulator = "",
+	extras = "",
 	ndk = "",
 }
 
@@ -53,7 +54,11 @@ function M.install(ctx, packages)
 	installer.accept_licenses(packages, root)
 	-- Share packages only once they are all valid, so a failure leaves nothing behind.
 	store.publish(store_path, unpacked)
-	common.write(root .. manifest, json.encode(installed))
+	local names = {}
+	for name, package in pairs(packages) do
+		names[name] = { on_path = not package.files_only }
+	end
+	common.write(root .. manifest, json.encode(names))
 	file.mkdir(assert(stable:match("^(.*)/")))
 	remove_link(stable)
 	host.link_folder(root, stable)
@@ -80,17 +85,21 @@ function M.environment(ctx)
 	end
 	if ctx.tool == "sdk" then
 		add("ANDROID_HOME", root)
+		add("ANDROID_SDK_ROOT", root) -- Older tools read this name.
 	end
-	for _, name in ipairs(common.keys(records(root))) do
+	local installed = records(root)
+	for _, name in ipairs(common.keys(installed)) do
 		assert(
 			file.exists(root .. "/" .. name .. "/source.properties"),
 			"Missing " .. name .. "; reinstall android:" .. ctx.tool
 		)
 		local family = name:match("^[^/]+")
-		if family == "ndk" then
+		-- Version 0.3.0 and earlier recorded a string for each package.
+		local on_path = type(installed[name]) ~= "table" or installed[name].on_path
+		if on_path and family == "ndk" then
 			add("ANDROID_NDK_HOME", root .. "/" .. name)
 		end
-		if path_folders[family] then
+		if on_path and path_folders[family] then
 			add("PATH", stable .. "/" .. name .. path_folders[family])
 		end
 	end
