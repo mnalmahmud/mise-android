@@ -1,7 +1,9 @@
 local common = require("common")
+local settings = require("settings")
 local xml = require("xml")
 local M = {}
 local repositories = {}
+local versioned = { ["build-tools"] = true, ["cmdline-tools"] = true, cmake = true, ndk = true }
 local linux_native = { ndk = true, ["platform-tools"] = true, ["build-tools"] = true, cmake = true, emulator = true }
 M.default_url = "https://dl.google.com/android/repository/repository2-3.xml"
 
@@ -96,11 +98,11 @@ local function select_version(path, tool, options, architecture)
 		if
 			api
 			and variant == (options.variant or "google_apis")
-			and arch == (options.arch or common.image_arch(architecture))
+			and arch == (options.arch or settings.image_arch(architecture))
 		then
 			return common.revision(api)
 		end
-	elseif common.families[tool] then
+	elseif versioned[tool] then
 		local family, version = path:match("^([^/]+)/([^/]+)$")
 		if family == tool and version ~= "latest" then
 			return common.revision(version)
@@ -172,80 +174,103 @@ local function metadata(root, node)
 		license
 end
 
+-- Return the version to offer and its exact revision, or nil if the channel excludes it.
+local function release(node, path, selected, channel)
+	local reference = xml.child(node, "channelRef")
+	local id = reference and reference.attrs.ref or "channel-0"
+	local number = assert(id:match("^channel%-(%d+)$"), "Invalid channel for " .. path)
+	if tonumber(number) > settings.channels[channel] then
+		return nil
+	end
+	local revision = package_revision(xml.child(node, "revision"), path)
+	local preview = revision:match("%-.*$")
+	if preview and channel == "stable" then
+		return nil
+	end
+	local version = selected or revision
+	if preview and not version:find("-", 1, true) then
+		version = version .. preview
+	end
+	return version, revision
+end
+
+local function describe(root, node, path, revision, download, url)
+	local checksum = xml.child(download, "checksum")
+	local package_xml, license = metadata(root, node)
+	return {
+		package = path,
+		revision = revision,
+		dependencies = M.dependencies(node),
+		metadata = package_xml,
+		license = license,
+		download = {
+			url = absolute_url(url, xml.text(download, "url")),
+			checksum_type = checksum and (checksum.attrs.type or "sha1") or "",
+			checksum = checksum and common.trim(checksum.text) or "",
+			size = tonumber(xml.text(download, "size")),
+		},
+	}
+end
+
+-- An API level offers its newest revision. Any other duplicate is ambiguous.
+local function prefer(previous, package, tool)
+	if not previous then
+		return package
+	end
+	if previous.package == package.package then
+		if (tool == "sdk" or tool == "system-image") and previous.revision ~= package.revision then
+			return common.less(previous.revision, package.revision) and package or previous
+		end
+		if
+			previous.revision == package.revision
+			and previous.download.url == package.download.url
+			and previous.download.checksum == package.download.checksum
+		then
+			return previous
+		end
+	end
+	error("More than one package matches " .. tool .. ": " .. package.package)
+end
+
 local function versions(root, tool, channel, system, architecture, url, options)
 	if root.name ~= "sdk-repository" and root.name ~= "sdk-sys-img" then
 		error("Not an Android package list")
 	end
-	local maximum = assert(common.channels[channel], "Unknown release channel")
+	assert(settings.channels[channel], "Unknown release channel")
 	local result = {}
+	local function add(node)
+		local path = (node.attrs.path or ""):gsub(";", "/")
+		local selected = select_version(path, tool, options or {}, architecture)
+		if selected == nil then
+			return
+		end
+		common.package(path)
+		local version, revision = release(node, path, selected, channel)
+		local download = version and archive(xml.child(node, "archives"), system, architecture, path)
+		if download then
+			local package = describe(root, node, path, revision, download, url)
+			result[version] = prefer(result[version], package, tool)
+		end
+	end
 	for _, node in ipairs(root.children) do
 		if node.name == "remotePackage" then
-			local path = (node.attrs.path or ""):gsub(";", "/")
-			local selected = select_version(path, tool, options or {}, architecture)
-			if selected ~= nil then
-				common.package(path)
-				local channel_node = xml.child(node, "channelRef")
-				local channel_id = channel_node and channel_node.attrs.ref or "channel-0"
-				local number = channel_id:match("^channel%-(%d+)$")
-				if not number then
-					error("Invalid channel for " .. path)
-				end
-				if tonumber(number) <= maximum then
-					local actual = package_revision(xml.child(node, "revision"), path)
-					if channel ~= "stable" or not actual:find("-", 1, true) then
-						selected = selected or actual
-						if actual:find("-", 1, true) and not selected:find("-", 1, true) then
-							selected = selected .. actual:match("(%-.*)$")
-						end
-						local download = archive(xml.child(node, "archives"), system, architecture, path)
-						if download then
-							local checksum = xml.child(download, "checksum")
-							local package_xml, license = metadata(root, node)
-							local package = {
-								package = path,
-								revision = actual,
-								version = selected,
-								dependencies = M.dependencies(node),
-								metadata = package_xml,
-								license = license,
-								download = {
-									url = absolute_url(url, xml.text(download, "url")),
-									checksum_type = checksum and (checksum.attrs.type or "sha1") or "",
-									checksum = checksum and common.trim(checksum.text) or "",
-									size = tonumber(xml.text(download, "size")),
-								},
-							}
-							local previous = result[selected]
-							if previous then
-								if
-									(tool == "sdk" or tool == "system-image")
-									and previous.package == path
-									and previous.revision ~= actual
-								then
-									if common.less(previous.revision, actual) then
-										result[selected] = package
-									end
-								elseif
-									previous.package ~= path
-									or previous.revision ~= actual
-									or previous.download.url ~= package.download.url
-									or previous.download.checksum ~= package.download.checksum
-								then
-									error("More than one package matches " .. tool .. "@" .. selected)
-								end
-							else
-								result[selected] = package
-							end
-						end
-					end
-				end
-			end
+			add(node)
 		end
 	end
 	if next(result) == nil then
 		error("No " .. channel .. " versions of " .. tool .. " are available for this machine")
 	end
 	return result
+end
+
+function M.fetch(url)
+	local path = common.local_path(url)
+	if path then
+		return require("file").read(path)
+	end
+	local response = require("http").get({ url = url })
+	assert(response.status_code == 200, "Could not fetch " .. url .. ": HTTP " .. tostring(response.status_code))
+	return response.body
 end
 
 function M.parse(data, tool, channel, system, architecture, url, options)
@@ -263,7 +288,7 @@ end
 function M.versions(tool, options)
 	local url = M.repository_url(tool, options)
 	if not repositories[url] then
-		repositories[url] = xml.parse(common.fetch(url))
+		repositories[url] = xml.parse(M.fetch(url))
 	end
 	return versions(repositories[url], tool, options.channel, RUNTIME.osType, RUNTIME.archType, url, options)
 end

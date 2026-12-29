@@ -21,26 +21,25 @@ CI runs on Linux and macOS with the minimum and current stable mise versions.
 ## How installation works
 
 1. The hooks call `lib/android.lua` to select packages and check dependencies.
-   `lib/common.lua` validates settings. `lib/catalog.lua` and `lib/xml.lua`
+   `lib/settings.lua` validates settings. `lib/catalog.lua` and `lib/xml.lua`
    read Google's package lists.
 2. `lib/installer.lua` checks archive sizes and digests, unpacks files and
    writes Android metadata. Preserve Unix permissions and NDK symbolic links.
-3. `lib/sdk.lua` assembles the SDK inside mise's installation directory.
-   Each installation records its package versions and archive checksums.
-   `lib/lock.lua` serializes changes to shared files.
+3. `lib/sdk.lua` assembles the SDK inside mise's installation directory and
+   records its packages. `lib/store.lua` shares them between installations.
 4. Activation reads that installation's record. Use the actual installation
    path for `ANDROID_HOME` and stable paths for commands. mise can redirect
    version-based shortcuts when another project selects the same API level.
 
-Google's launchers locate their SDK relative to their own directory. Keep
-the launchers in each SDK and share the libraries. The links under
-`android/paths` give each installation a stable command path and let removal
-check which packages other installations still use.
+The store holds hard links to installed packages. A package whose
+`source.properties` has one link is unused and is removed after the next
+install or uninstall. Packages enter and leave the store with a single rename,
+so concurrent processes need no lock. A process that loses a race unpacks the
+package itself. Pruning can't damage an installation, which has its own links.
 
-While holding the lock, the plugin saves the packages it plans to change in
-`android/staging`. After an interruption, the next install or removal checks
-those packages against live installations before cleaning up. Keep recovery
-inside the lock and out of activation.
+mise runs identical installations one at a time and clears interrupted ones
+before retrying. The plugin relies on both. The links under `android/paths`
+give each installation a stable command path.
 
 ## Test changes
 

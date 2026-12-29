@@ -11,6 +11,7 @@ if not RUNTIME then
 	end
 end
 local common = require("common")
+local settings = require("settings")
 local xml = require("xml")
 local catalog = require("catalog")
 local android = require("android")
@@ -62,18 +63,11 @@ for _, value in ipairs({ "", "1..2", "1.", "1.2-x.3", "not-a-version", false, 30
 		end)
 	end)
 end
-check("mise number options", function()
-	equal(common.options({ timeout = "60" }).timeout, 60)
-	equal(common.options({ timeout = 60 }).timeout, 60)
-end)
 for _, options in ipairs({
 	{ unknown = true },
 	{ channel = false },
 	{ channel = "dev" },
-	{ timeout = true },
-	{ timeout = 0 },
-	{ timeout = "86401" },
-	{ timeout = "1.5" },
+	{ timeout = 60 },
 	{ packages = false },
 	{ packages = { ndk = 30 } },
 	{ packages = { sdk = "36" } },
@@ -81,13 +75,13 @@ for _, options in ipairs({
 }) do
 	check("invalid option " .. count, function()
 		rejects(function()
-			common.options(options, "sdk")
+			settings.parse(options, "sdk")
 		end)
 	end)
 end
 check("standalone packages reject bundle options", function()
 	rejects(function()
-		common.options({ packages = {} }, "ndk")
+		settings.parse({ packages = {} }, "ndk")
 	end)
 end)
 for _, url in ipairs({
@@ -231,32 +225,32 @@ check("invalid package lists", function()
 end)
 check("system image address", function()
 	equal(
-		catalog.repository_url("system-image", common.options({}, "system-image")),
+		catalog.repository_url("system-image", settings.image({})),
 		"https://dl.google.com/android/repository/sys-img/google_apis/sys-img2-3.xml"
 	)
 	equal(
-		catalog.repository_url("system-image", common.options({ variant = "google_apis_playstore" }, "system-image")),
+		catalog.repository_url("system-image", settings.image({ variant = "google_apis_playstore" })),
 		"https://dl.google.com/android/repository/sys-img/google_apis_playstore/sys-img2-3.xml"
 	)
 end)
 check("image defaults and architecture names", function()
-	equal(common.options({}, "system-image").variant, "google_apis")
+	equal(settings.image({}).variant, "google_apis")
 	for _, host in ipairs({ "amd64", "x86_64" }) do
-		equal(common.image_arch(host), "x86_64")
+		equal(settings.image_arch(host), "x86_64")
 	end
 	for _, host in ipairs({ "arm64", "aarch64" }) do
-		equal(common.image_arch(host), "arm64-v8a")
+		equal(settings.image_arch(host), "arm64-v8a")
 	end
-	equal(common.options({ arch = "x86_64" }, "system-image").arch, "x86_64")
+	equal(settings.image({ arch = "x86_64" }).arch, "x86_64")
 end)
 check("image settings validated and scoped to images", function()
 	for _, options in ipairs({ { variant = "../x" }, { variant = false }, { arch = "amd64" }, { revision = "3" } }) do
 		rejects(function()
-			common.options(options, "system-image")
+			settings.image(options)
 		end)
 	end
 	rejects(function()
-		common.options({ variant = "google_apis" }, "sdk")
+		settings.parse({ variant = "google_apis" }, "sdk")
 	end)
 end)
 check("image API levels select latest revisions for variant and CPU", function()
@@ -283,10 +277,10 @@ check("plan selects one requested package and latest version", function()
 				["30.0.1"] = { package = "ndk/30.0.1", revision = "30.0.1" },
 			}
 		end
-		equal(android.plan("ndk", "latest", common.options({})).revision, "30.0.1")
-		equal(android.plan("ndk", "29.0.1", common.options({})).revision, "29.0.1")
+		equal(android.plan("ndk", "latest", settings.parse({})).revision, "30.0.1")
+		equal(android.plan("ndk", "29.0.1", settings.parse({})).revision, "29.0.1")
 		rejects(function()
-			android.plan("ndk", "99", common.options({}))
+			android.plan("ndk", "99", settings.parse({}))
 		end)
 	end)
 	catalog.versions = previous

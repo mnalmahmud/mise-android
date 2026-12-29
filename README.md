@@ -5,7 +5,7 @@ Install Android SDKs and individual Android tools with [mise](https://mise.jdx.d
 ## Get started
 
 Use mise 2026.10.19 or later on Linux x64 or macOS (Intel or Apple Silicon).
-The plugin uses mise's Lua runtime, curl, unzip, and the system checksum tools.
+The plugin uses mise's Lua runtime and standard Unix commands.
 Some Android commands and Gradle builds also require a JDK.
 
 Install the plugin once:
@@ -115,16 +115,17 @@ versions. A failed refresh can leave that configuration uninstalled. Google
 sometimes removes older emulator and Platform Tools releases from its lists.
 
 For previews, set `channel` to `"beta"` or `"canary"` (default `"stable"`).
-`timeout` sets the number of seconds for each archive download, extraction or
-lock wait (default 1800). `repository_url` selects a trusted HTTPS or local
+`repository_url` selects a trusted HTTPS or local
 `file://` package list for all requested components, including images.
 
 ## Sharing and removal
 
 Projects with the same mise configuration reuse an installation. Different
-configurations get separate SDK folders. Each SDK links to shared packages
-under `$MISE_DATA_DIR/android/packages`. Switching projects only reads the
-installed configuration. An existing `sdk.dir` in `local.properties` can
+configurations get separate SDK folders. Packages they have in common are
+stored once on disk through hard links in `$MISE_DATA_DIR/android/store`.
+If the filesystem doesn't support that, each SDK keeps its own copy.
+Package files are read-only because an edit would affect every SDK using them.
+Switching projects only reads the installed configuration. An existing `sdk.dir` in `local.properties` can
 direct Gradle to another SDK.
 
 Manage versions through mise. Android Studio and SDK management commands can

@@ -83,6 +83,11 @@ class MiseIntegrationTests(unittest.TestCase):
     def sdk(self):
         return Path(self.environment_values()["ANDROID_HOME"])
 
+    def stored(self):
+        """Return the shared packages, without revisions and digests."""
+        store = self.root / "data/android/store"
+        return {p.parent.name.rsplit("-", 2)[0] for p in store.glob("*/source.properties")}
+
     def calls(self):
         return list((self.root / "cache").rglob("package.zip"))
 
@@ -126,11 +131,12 @@ class MiseIntegrationTests(unittest.TestCase):
         self.mise("install")
         root = self.sdk
         self.assertEqual(len(self.calls()), 4)
-        for name in ("platforms/android-36", "platform-tools", "build-tools/36.0.0"):
-            self.assertTrue((root / name).is_symlink())
-        cli = root / "cmdline-tools/24.0"
-        self.assertFalse((cli / "bin").is_symlink())
-        self.assertTrue((cli / "lib").is_symlink())
+        self.assertFalse([p for p in root.rglob("*") if p.is_symlink()])
+        self.assertEqual(
+            self.stored(),
+            {"platforms-android-36", "platform-tools", "build-tools-36.0.0", "cmdline-tools-24.0"},
+        )
+        self.assertEqual((root / "platform-tools/adb").stat().st_nlink, 2)
         self.assertIn("24.0", self.mise("exec", "--", "sdkmanager").stdout)
         self.assertIn("37.0.1", self.mise("exec", "--", "adb").stdout)
         self.assertNotIn("ANDROID_NDK_HOME", self.environment_values())
@@ -149,13 +155,13 @@ class MiseIntegrationTests(unittest.TestCase):
                 xml.remove(package)
         self.repository.write_bytes(ET.tostring(xml))
         self.mise("install")
-        old = (self.sdk / "platform-tools").resolve()
         self.refresh_metadata()
         self.mise("install")
         self.assertIn("36.0.0", self.mise("exec", "--", "adb").stdout)
         self.mise("install", "--force", "android:sdk")
         self.assertIn("37.0.1", self.mise("exec", "--", "adb").stdout)
-        self.assertFalse(old.exists())
+        store = self.root / "data/android/store"
+        self.assertEqual(len(list(store.glob("platform-tools-*"))), 1)
 
     def test_standalone_ndk_install_does_not_change_sdk(self):
         self.configure()
@@ -176,7 +182,7 @@ class MiseIntegrationTests(unittest.TestCase):
         self.mise("install")
         b = self.sdk
         self.assertNotEqual(a, b)
-        self.assertTrue((a / "platform-tools").samefile(b / "platform-tools"))
+        self.assertTrue((a / "platform-tools/adb").samefile(b / "platform-tools/adb"))
         for tool in ("emulator", "sdkmanager"):
             path = Path(shutil.which(tool, path=first["PATH"]))
             self.assertTrue(
@@ -195,36 +201,33 @@ class MiseIntegrationTests(unittest.TestCase):
         self.assertEqual(a, self.sdk)
         self.assertIn("35.0.0", self.mise("exec", "--", "emulator").stdout)
         self.mise("uninstall", "--all", "android:sdk")
-        self.assertFalse(list((self.root / "data/android/packages").rglob("source.properties")))
+        self.assertFalse(self.stored())
 
     def test_standalone_removal(self):
         self.configure()
         self.mise("install")
         root = self.sdk
-        package = (root / "platform-tools").resolve()
+        adb = root / "platform-tools/adb"
         self.write_config({"platform-tools": "37.0.1"})
         self.mise("install")
         self.assertNotIn("ANDROID_HOME", self.environment_values())
         self.assertTrue(
-            (package / "adb").samefile(shutil.which("adb", path=self.environment_values()["PATH"]))
+            adb.samefile(shutil.which("adb", path=self.environment_values()["PATH"]))
         )
         self.mise("uninstall", "android:platform-tools")
-        self.assertTrue(package.exists())
+        self.assertTrue(adb.exists())
+        self.assertIn("platform-tools", self.stored())
         self.configure()
         self.mise("uninstall", "android:sdk")
-        self.assertFalse(package.exists())
+        self.assertFalse(self.stored())
 
     def test_sdk_removal_retains_independent_package(self):
         self.write_config({"ndk": "30.0.1", "sdk": {"version": "36", "ndk": "30.0.1"}})
         self.mise("install")
-        root = self.sdk
-        ndk = (root / "ndk/30.0.1").resolve()
-        platform = (root / "platform-tools").resolve()
         self.mise("uninstall", "android:sdk")
-        self.assertTrue(ndk.is_dir())
-        self.assertFalse(platform.exists())
+        self.assertEqual(self.stored(), {"ndk-30.0.1"})
         self.mise("uninstall", "android:ndk")
-        self.assertFalse(ndk.exists())
+        self.assertFalse(self.stored())
 
     def test_concurrent_projects(self):
         from concurrent.futures import ThreadPoolExecutor
@@ -260,7 +263,9 @@ class MiseIntegrationTests(unittest.TestCase):
         roots = [Path(env["ANDROID_HOME"]) for env in (a, b)]
         self.assertNotEqual(*roots)
         self.assertTrue(
-            (roots[0] / "cmdline-tools/24.0/lib").samefile(roots[1] / "cmdline-tools/24.0/lib")
+            (roots[0] / "cmdline-tools/24.0/lib/test.jar").samefile(
+                roots[1] / "cmdline-tools/24.0/lib/test.jar"
+            )
         )
         for project, env, root in zip(projects, [a, b], roots):
             self.assertIn(project.name, run(project, "exec", "--", "emulator"))
@@ -370,7 +375,7 @@ class MiseIntegrationTests(unittest.TestCase):
                     '\tlocal catalog=require("catalog")\n'
                     "\tcatalog.versions=function(tool,options)\n"
                     "\t\tlocal url=catalog.repository_url(tool,options)\n"
-                    '\t\treturn catalog.parse(require("common").fetch(url),tool,options.channel,"linux","aarch64",url,options)\n'
+                    '\t\treturn catalog.parse(catalog.fetch(url),tool,options.channel,"linux","aarch64",url,options)\n'
                     "\tend\n"
                     '\treturn require("android")',
                 )
@@ -404,7 +409,7 @@ class MiseIntegrationTests(unittest.TestCase):
         result = self.mise("install", check=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("checksum or size mismatch", result.stderr)
-        self.assertFalse(list((self.root / "data/android/packages").rglob("source.properties")))
+        self.assertFalse(self.stored())
         self.assertFalse(list((self.root / "data/installs").rglob(".mise-android.json")))
 
     def test_missing_source_properties_fails_before_publication(self):
@@ -413,7 +418,7 @@ class MiseIntegrationTests(unittest.TestCase):
         result = self.mise("install", check=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("missing Android source.properties", result.stderr)
-        self.assertFalse(list((self.root / "data/android/packages").rglob("source.properties")))
+        self.assertFalse(self.stored())
 
     def test_embedded_package_identity_is_checked_before_writing_metadata(self):
         self.replace_archive(
@@ -428,7 +433,7 @@ class MiseIntegrationTests(unittest.TestCase):
         result = self.mise("install", check=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("wrong name", result.stderr)
-        self.assertFalse(list((self.root / "data/android/packages").rglob("source.properties")))
+        self.assertFalse(self.stored())
 
     def test_package_metadata_and_license_records_are_written(self):
         import xml.etree.ElementTree as ET
@@ -458,11 +463,11 @@ class MiseIntegrationTests(unittest.TestCase):
         marker = self.root / "home/interrupted"
         installer.write_text(
             original.replace(
-                "assert(os.rename(root, destination))",
-                "assert(os.rename(root, destination))\n"
+                "assert(os.rename(source, target))",
+                "assert(os.rename(source, target))\n"
                 'if package.package=="ndk/30.0.1" then\n'
                 ' common.atomic(os.getenv("HOME").."/interrupted","ready")\n'
-                ' common.exec({"sleep","60"},65)\nend',
+                ' common.exec({"sleep","60"})\nend',
             )
         )
         with subprocess.Popen(
@@ -483,46 +488,23 @@ class MiseIntegrationTests(unittest.TestCase):
                 _, log = proc.communicate(timeout=10)
             self.assertTrue(marker.exists(), log)
         installer.write_text(original)
-        data = self.root / "data/android"
-        self.assertTrue((data / "staging").exists())
+        self.assertEqual(self.stored(), {"build-tools-36.0.0"})
         self.write_config({"platform-tools": "37.0.1"})
         self.mise("install")
-        self.assertFalse((data / "staging").exists())
-        self.assertEqual(
-            {
-                p.relative_to(data / "packages").parts[0]
-                for p in (data / "packages").rglob("source.properties")
-            },
-            {"build-tools", "platform-tools"},
-        )
+        self.assertEqual(self.stored(), {"build-tools-36.0.0", "platform-tools"})
         self.configure(ndk="30.0.1")
         self.mise("install")
         self.assertIn("30.0.1", self.mise("exec", "--", "ndk-build").stdout)
 
-    def test_stale_installation_lock_is_recovered(self):
-        lock = self.root / "data/android/install.lock"
-        lock.mkdir(parents=True)
-        (lock / "999999999-old-process").write_text("old start time")
-        self.write_config({"sdk": {"version": "36", "timeout": 5}})
+    def test_installs_without_hard_links(self):
+        cp = self.bin / "cp"
+        cp.write_text('#!/bin/sh\n[ "$1" = -RPl ] && exit 1\nexec /bin/cp "$@"\n')
+        cp.chmod(0o755)
+        self.configure()
         self.mise("install")
-        self.assertFalse(lock.exists())
-        self.assertTrue((self.sdk / "platforms/android-36").is_dir())
-
-    def test_live_installation_lock_is_preserved_on_timeout(self):
-        lock = self.root / "data/android/install.lock"
-        lock.mkdir(parents=True)
-        pid = str(os.getpid())
-        started = subprocess.check_output(
-            ["env", "LC_ALL=C", "ps", "-p", pid, "-o", "lstart="], text=True
-        ).strip()
-        owner = lock / (pid + "-active-test")
-        owner.write_text(started)
-        self.write_config({"sdk": {"version": "36", "timeout": 1}})
-        result = self.mise("install", check=False)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Timed out waiting", result.stderr)
-        self.assertTrue(owner.exists())
-        self.assertEqual(self.calls(), [])
+        self.assertFalse(self.stored())
+        self.assertIn("37.0.1", self.mise("exec", "--", "adb").stdout)
+        self.mise("uninstall", "android:sdk")
 
     def test_flat_archive_layout_is_supported(self):
         self.replace_archive("platforms/android-36", "3", {"source.properties": "Pkg.Revision=3\n"})
@@ -567,7 +549,7 @@ class MiseIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(self.mise("ls-remote", "android:test").stdout.strip(), "1")
 
-    def test_download_timeout_releases_lock_and_preserves_sdk(self):
+    def test_failed_download_preserves_sdk(self):
         import xml.etree.ElementTree as ET
 
         self.write_config({"sdk": "36"})
@@ -577,17 +559,15 @@ class MiseIntegrationTests(unittest.TestCase):
         for node in root.findall("remotePackage"):
             if node.attrib["path"] == "emulator":
                 for url in node.findall("archives/archive/complete/url"):
-                    url.text = "https://example.invalid/slow.zip"
+                    url.text = "https://example.invalid/missing.zip"
         self.repository.write_bytes(ET.tostring(root))
-        curl = self.bin / "curl"
-        curl.write_text("#!/bin/sh\nexec sleep 60\n")
-        curl.chmod(0o755)
-        self.write_config({"emulator": {"version": "37.0.0", "timeout": 1}})
+        self.environment["MISE_HTTP_RETRIES"] = "0"
+        self.write_config({"emulator": "37.0.0"})
         result = self.mise("install", check=False)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("timed out", result.stderr.lower())
-        self.assertFalse((self.root / "data/android/install.lock").exists())
-        self.assertTrue((installed / "platforms/android-36").is_dir())
+        self.assertIn("example.invalid", result.stderr)
+        self.assertNotIn("emulator", self.stored())
+        self.assertTrue((installed / "platforms/android-36/source.properties").is_file())
 
 
 if __name__ == "__main__":

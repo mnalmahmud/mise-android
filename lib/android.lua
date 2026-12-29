@@ -1,5 +1,6 @@
 local common = require("common")
 local catalog = require("catalog")
+local settings = require("settings")
 local M = {}
 
 M.tools = {
@@ -14,7 +15,7 @@ M.tools = {
 local function request(ctx)
 	assert(M.tools[ctx.tool], "Unknown Android tool: " .. tostring(ctx.tool))
 	assert(RUNTIME.osType == "linux" or RUNTIME.osType == "darwin", "Android requires Linux or macOS")
-	return common.options(ctx.options, ctx.tool)
+	return settings.parse(ctx.options, ctx.tool)
 end
 
 local function latest(available, major)
@@ -90,11 +91,8 @@ end
 function M.install(ctx)
 	local options = request(ctx)
 	local sdk = require("sdk")
-	sdk.check_path(ctx)
-	local packages = resolve(ctx, options)
-	sdk.lock(options.timeout, function(workspace)
-		sdk.install(ctx, packages, options.timeout, workspace)
-	end)
+	sdk.stable_path(ctx) -- Check the install layout before fetching anything.
+	sdk.install(ctx, resolve(ctx, options))
 	return {}
 end
 
@@ -103,10 +101,7 @@ function M.environment(ctx)
 end
 
 function M.uninstall(ctx)
-	local sdk = require("sdk")
-	sdk.lock(1800, function(workspace)
-		sdk.remove(ctx, workspace)
-	end)
+	require("sdk").remove(ctx)
 end
 
 return M
