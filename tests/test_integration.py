@@ -416,8 +416,8 @@ class IntegrationTests(MiseTestCase):
         marker = self.root / "home/interrupted"
         installer.write_text(
             original.replace(
-                "archiver.decompress(archive, target, { strip_components = 1 })",
-                "archiver.decompress(archive, target, { strip_components = 1 })\n"
+                "pcall(archiver.decompress, archive, target, { strip_components = 1 })",
+                "pcall(archiver.decompress, archive, target, { strip_components = 1 })\n"
                 'if package.package=="ndk/30.0.1" then\n'
                 ' common.write(os.getenv("HOME").."/interrupted","ready")\n'
                 ' require("cmd").exec("sleep 60")\nend',

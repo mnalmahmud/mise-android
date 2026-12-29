@@ -110,9 +110,9 @@ end
 function M.unpack(package, target)
 	local archive = download(package)
 	print("Unpacking " .. package.package)
-	-- Most archives hold a single folder. CMake's has its files at the top.
-	archiver.decompress(archive, target, { strip_components = 1 })
-	if not file.exists(target .. "/source.properties") then
+	-- Most archives hold a single folder. CMake's has several, which can't be stripped.
+	local stripped = pcall(archiver.decompress, archive, target, { strip_components = 1 })
+	if not stripped or not file.exists(target .. "/source.properties") then
 		common.remove(target)
 		archiver.decompress(archive, target)
 	end

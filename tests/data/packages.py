@@ -62,8 +62,13 @@ def create_archives(directory):
             properties_revision = (
                 revision.replace("-rc.", "-beta") if package.startswith("ndk/") else revision
             )
-            archive.writestr("content/source.properties", f"Pkg.Revision={properties_revision}\n")
-            archive.writestr("content/NOTICE.txt", LICENSE)
+            # Google's CMake has no enclosing folder, and its folders share names.
+            top = "" if package.startswith("cmake/") else "content/"
+            if not top:
+                archive.writestr("doc/cmake-3.22/readme.txt", "sample")
+                archive.writestr("share/cmake-3.22/readme.txt", "sample")
+            archive.writestr(f"{top}source.properties", f"Pkg.Revision={properties_revision}\n")
+            archive.writestr(f"{top}NOTICE.txt", LICENSE)
             executable = None
             if package.startswith("cmdline-tools/"):
                 archive.writestr("content/lib/test.jar", "sample")
@@ -79,10 +84,10 @@ def create_archives(directory):
             elif package.startswith("ndk/"):
                 executable = "ndk-build"
             if executable:
-                entry = zipfile.ZipInfo("content/" + executable)
+                entry = zipfile.ZipInfo(top + executable)
                 entry.external_attr = 0o100755 << 16
                 archive.writestr(entry, f"#!/bin/sh\nprintf '%s\\n' '{package}@{revision}'\n")
-                archive.writestr(f"content/{executable}.bat", f"@echo {package}@{revision}\r\n")
+                archive.writestr(f"{top}{executable}.bat", f"@echo {package}@{revision}\r\n")
 
 
 def repository_xml(directory):
