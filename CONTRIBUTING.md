@@ -95,8 +95,8 @@ symbolic links when unpacking.
 | Live tests | Weekly, to catch changes on Google's side |
 | Release | On version tags |
 
-Dependabot updates the GitHub Actions and Python packages. Update the tools in
-`mise.toml` by hand.
+Renovate opens weekly pull requests that update the GitHub Actions, the Python
+packages and the tools in `mise.toml`.
 
 ## Release
 
