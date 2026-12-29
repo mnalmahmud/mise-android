@@ -2,7 +2,7 @@
 actionlint = "1.7.12"
 "aqua:Kampfkarren/selene" = "0.33.0"
 ruff = "0.17.8"
-stylua = "2.5.2"
+stylua = "2.7.0"
 uv = "0.14.0"
 
 [tasks.test]

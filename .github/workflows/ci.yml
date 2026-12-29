@@ -46,7 +46,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
-          python-version: "3.14" # Development tests only; the plugin runs in Lua.
+          python-version: "3.15" # Development tests only; the plugin runs in Lua.
       - name: Set up mise
         uses: jdx/mise-action@v5
         with:
