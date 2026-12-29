@@ -14,7 +14,11 @@ M.tools = {
 
 local function request(ctx)
 	assert(M.tools[ctx.tool], "Unknown Android tool: " .. tostring(ctx.tool))
-	assert(RUNTIME.osType == "linux" or RUNTIME.osType == "darwin", "Android requires Linux or macOS")
+	local system, arch = RUNTIME.osType, RUNTIME.archType
+	assert(
+		system == "linux" or system == "darwin" or (system == "windows" and arch == "amd64"),
+		"Android tools are not available for " .. system .. " " .. arch
+	)
 	return settings.parse(ctx.options, ctx.tool)
 end
 
@@ -91,7 +95,7 @@ end
 function M.install(ctx)
 	local options = request(ctx)
 	local sdk = require("sdk")
-	sdk.stable_path(ctx) -- Check the install layout before fetching anything.
+	sdk.locate(ctx) -- Check the install layout before fetching anything.
 	sdk.install(ctx, resolve(ctx, options))
 	return {}
 end

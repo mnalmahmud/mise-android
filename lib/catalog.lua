@@ -20,7 +20,7 @@ function M.repository_url(tool, options)
 end
 
 local function archive(node, system, architecture, path)
-	local host = ({ linux = "linux", darwin = "macosx" })[system]
+	local host = ({ linux = "linux", darwin = "macosx", windows = "windows" })[system]
 	local arch = ({ amd64 = "x64", x86_64 = "x64", arm64 = "aarch64", aarch64 = "aarch64" })[architecture]
 	if not node or not host or not arch then
 		return nil
@@ -122,6 +122,21 @@ local function absolute_url(base, path)
 	return (base:match("^(.*)/") or base) .. "/" .. path
 end
 
+local function find_license(root, node)
+	local reference = xml.child(node, "uses-license")
+	if not reference then
+		return nil
+	end
+	local id = common.package(reference.attrs.ref or "")
+	assert(not id:find("/", 1, true), "Invalid Android license name")
+	for _, child in ipairs(root.children) do
+		if child.name == "license" and child.attrs.id == id then
+			return { id = id, text = child.text, node = child }
+		end
+	end
+	return { id = id }
+end
+
 local function metadata(root, node)
 	local attrs = {}
 	for key, value in pairs(root.attrs) do
@@ -147,31 +162,14 @@ local function metadata(root, node)
 			local_package.children[#local_package.children + 1] = child
 		end
 	end
-	local children, license = {}, nil
-	local reference = xml.child(node, "uses-license")
-	if reference then
-		local id = common.package(reference.attrs.ref or "")
-		if id:find("/", 1, true) then
-			error("Invalid Android license name")
-		end
-		for _, child in ipairs(root.children) do
-			if child.name == "license" and child.attrs.id == id then
-				children[#children + 1] = child
-				license = { id = id, text = child.text }
-				break
-			end
-		end
-		if not license then
-			license = { id = id }
-		end
+	local children = { local_package }
+	local license = find_license(root, node)
+	if license and license.node then
+		table.insert(children, 1, license.node)
 	end
-	children[#children + 1] = local_package
-	return '<?xml version="1.0" encoding="UTF-8"?>\n' .. xml.serialize({
-		qualified = prefix .. ":repository",
-		attrs = attrs,
-		children = children,
-	}) .. "\n",
-		license
+	return '<?xml version="1.0" encoding="UTF-8"?>\n'
+		.. xml.serialize({ qualified = prefix .. ":repository", attrs = attrs, children = children })
+		.. "\n"
 end
 
 -- Return the version to offer and its exact revision, or nil if the channel excludes it.
@@ -196,13 +194,15 @@ end
 
 local function describe(root, node, path, revision, download, url)
 	local checksum = xml.child(download, "checksum")
-	local package_xml, license = metadata(root, node)
 	return {
 		package = path,
 		revision = revision,
 		dependencies = M.dependencies(node),
-		metadata = package_xml,
-		license = license,
+		license = find_license(root, node),
+		-- Listing versions doesn't need this, so build it on request.
+		metadata = function()
+			return metadata(root, node)
+		end,
 		download = {
 			url = absolute_url(url, xml.text(download, "url")),
 			checksum_type = checksum and (checksum.attrs.type or "sha1") or "",

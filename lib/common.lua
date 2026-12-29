@@ -111,56 +111,37 @@ end
 
 function M.local_path(url)
 	if url:match("^file://") then
-		local path = url:gsub("^file://localhost", ""):gsub("^file://", "")
+		local path = url:gsub("^file://localhost", ""):gsub("^file://", ""):gsub("^/(%a:)", "%1")
 		return (path:gsub("%%(%x%x)", function(hex)
 			return string.char(tonumber(hex, 16))
 		end))
 	end
 end
 
-function M.data()
-	local base = os.getenv("MISE_DATA_DIR")
-		or ((os.getenv("XDG_DATA_HOME") or (assert(os.getenv("HOME")) .. "/.local/share")) .. "/mise")
-	assert(base:sub(1, 1) == "/", "mise's data folder must be absolute")
-	return base .. "/android"
+M.temporary = ".mise-android."
+
+-- The address differs between processes and between calls that keep the table.
+local names = {}
+function M.unique()
+	names[#names + 1] = {}
+	return M.temporary .. os.time() .. "-" .. tostring(names[#names]):match("%x+$")
 end
 
-function M.exec(arguments)
-	local quoted = {}
-	for _, value in ipairs(arguments) do
-		quoted[#quoted + 1] = "'" .. value:gsub("'", "'\\''") .. "'"
-	end
-	return require("cmd").exec(table.concat(quoted, " "))
-end
-
-function M.temp(directory)
-	require("file").mkdir(directory)
-	return M.trim(M.exec({ "mktemp", directory .. "/.mise-android.XXXXXXXX" }))
-end
-
-function M.temp_dir(directory)
-	require("file").mkdir(directory)
-	return M.trim(M.exec({ "mktemp", "-d", directory .. "/.mise-android.XXXXXXXX" }))
-end
-
+-- Remove a file, folder or link. Links are not followed.
 function M.remove(path)
-	M.exec({ "rm", "-rf", "--", path })
+	local file = require("file")
+	if file.stat(path) then
+		file.remove(path, { recursive = true })
+	end
 end
 
-function M.atomic(path, content)
-	local temporary = M.temp(assert(path:match("^(.*)/[^/]+$")))
-	local ok, message = pcall(function()
-		local stream = assert(io.open(temporary, "wb"))
-		local written, reason = stream:write(content)
-		local closed, close_reason = stream:close()
-		assert(written, reason)
-		assert(closed, close_reason)
-		assert(os.rename(temporary, path))
-	end)
-	os.remove(temporary)
-	if not ok then
-		error(message)
-	end
+function M.write(path, content)
+	M.remove(path)
+	local stream = assert(io.open(path, "wb"))
+	local written, reason = stream:write(content)
+	local closed, close_reason = stream:close()
+	assert(written, reason)
+	assert(closed, close_reason)
 end
 
 return M

@@ -12,6 +12,7 @@ from pathlib import Path
 from data import packages as sample
 
 PLUGIN = Path(__file__).resolve().parents[1]
+WINDOWS = os.name == "nt"
 MISE = os.environ.get("MISE_BIN") or shutil.which("mise")
 
 
@@ -34,9 +35,13 @@ class MiseTestCase(unittest.TestCase):
         sample.create_archives(self.archives)
         self.repository = self.root / "repository.xml"
         self.refresh_metadata()
+        # Windows programs, including PowerShell, need many of the system's variables.
+        system = {k: v for k, v in os.environ.items() if WINDOWS and not k.startswith("MISE_")}
         self.environment = {
+            **system,
             "HOME": str(self.root / "home"),
-            "PATH": str(self.bin) + os.pathsep + os.defpath,
+            "USERPROFILE": str(self.root / "home"),
+            "PATH": str(self.bin) + os.pathsep + system.get("PATH", os.defpath),
             "XDG_CONFIG_HOME": str(self.root / "config"),
             "XDG_CACHE_HOME": str(self.root / "xdg-cache"),
             "XDG_DATA_HOME": str(self.root / "xdg-data"),
@@ -104,7 +109,7 @@ class MiseTestCase(unittest.TestCase):
             [MISE, *arguments],
             cwd=cwd or self.root,
             env=self.environment,
-            text=True,
+            encoding="utf-8",
             capture_output=True,
             timeout=120,
             check=False,
@@ -118,6 +123,10 @@ class MiseTestCase(unittest.TestCase):
 
     def configure(self, **options):
         self.write_config({"sdk": {"version": "36", **options}})
+
+    def command(self, path):
+        """Return the sample command at a path, which has an extension on Windows."""
+        return path.with_name(path.name + ".bat") if WINDOWS else path
 
     def projects(self, *options):
         """Create one project folder for each set of SDK options."""

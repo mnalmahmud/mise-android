@@ -58,6 +58,7 @@ and uses small local packages, so nothing is downloaded from Google.
 | `lib/installer.lua` | Downloads, verifies and unpacks archives |
 | `lib/sdk.lua` | Installs, activates and removes SDK folders |
 | `lib/store.lua` | Shares packages between installations |
+| `lib/host.lua`, `lib/windows.ps1` | Hold everything specific to an operating system |
 | `lib/common.lua` | Shared helpers |
 
 **Installing.** All packages and dependencies are resolved before anything is
@@ -76,6 +77,10 @@ own links.
 rewrites `PATH` entries to a version link that another project can redirect, so
 `PATH` uses the links in `android/paths` instead.
 
+**Windows.** Installations use junctions instead of symbolic links, which need
+extra rights. PowerShell creates and counts the hard links, because mise's Lua
+modules can't. Each call starts a new process, so packages are linked in batches.
+
 **What mise provides.** mise runs identical installations one at a time and
 clears interrupted ones before retrying. The plugin relies on both, and the
 tests cover them. mise 2026.11.15 is the first version that keeps the NDK's
@@ -85,7 +90,7 @@ symbolic links when unpacking.
 
 | Workflow | Runs |
 | --- | --- |
-| CI | On pull requests and `main`: linters once, tests on Linux and macOS with the minimum and latest mise |
+| CI | On pull requests and `main`: linters once, tests on Linux, macOS and Windows with the minimum and latest mise |
 | Live tests | Weekly, to catch changes on Google's side |
 | Release | On version tags |
 
@@ -99,8 +104,8 @@ Dependabot updates the GitHub Actions and Python packages. Update the tools in
 3. Push a matching annotated tag. Its message becomes the release notes:
 
    ```sh
-   git tag -a v0.2.0 --cleanup=whitespace
-   git push origin v0.2.0
+   git tag -a v1.2.3 --cleanup=whitespace
+   git push origin v1.2.3
    ```
 
 The Release workflow runs CI again before publishing.

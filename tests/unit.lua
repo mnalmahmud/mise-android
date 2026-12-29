@@ -176,6 +176,12 @@ check("host-specific downloads", function()
 		assert(package.download.url:find("arm64", 1, true))
 	end
 end)
+check("Windows downloads and file URLs", function()
+	local ndk = catalog.parse(sample, "ndk", "stable", "windows", "amd64")["30.0.16248370"]
+	assert(ndk.download.url:match("windows%.zip$"))
+	equal(common.local_path("file:///C:/a%20b.zip"), "C:/a b.zip")
+	equal(common.local_path("file:///a%20b.zip"), "/a b.zip")
+end)
 check("Linux NDK archives with omitted architecture require x64", function()
 	for _, tool in ipairs({ "ndk", "ndk/30.0.16248370" }) do
 		for _, arch in ipairs({ "arm64", "aarch64" }) do

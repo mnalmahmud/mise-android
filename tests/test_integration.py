@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from data import packages as sample
-from harness import MISE, MiseTestCase
+from harness import MISE, WINDOWS, MiseTestCase
 
 
 class IntegrationTests(MiseTestCase):
@@ -31,7 +31,8 @@ class IntegrationTests(MiseTestCase):
         self.assertIn("24.0", self.mise("exec", "--", "sdkmanager").stdout)
         self.assertIn("37.0.1", self.mise("exec", "--", "adb").stdout)
         self.assertNotIn("ANDROID_NDK_HOME", self.environment_values())
-        self.assertFalse((root / "platform-tools/adb").stat().st_mode & 0o222)
+        if not WINDOWS:
+            self.assertFalse((root / "platform-tools/adb").stat().st_mode & 0o222)
 
     def test_refresh_resolves_new_platform_tools_only_when_requested(self):
         self.configure()
@@ -72,18 +73,9 @@ class IntegrationTests(MiseTestCase):
         b = self.sdk
         self.assertNotEqual(a, b)
         self.assertTrue((a / "platform-tools/adb").samefile(b / "platform-tools/adb"))
-        for tool in ("emulator", "sdkmanager"):
-            path = Path(shutil.which(tool, path=first["PATH"]))
-            self.assertTrue(
-                path.samefile(
-                    a
-                    / (
-                        "emulator/emulator"
-                        if tool == "emulator"
-                        else "cmdline-tools/24.0/bin/sdkmanager"
-                    )
-                )
-            )
+        for tool in ("emulator/emulator", "cmdline-tools/24.0/bin/sdkmanager"):
+            path = Path(shutil.which(Path(tool).name, path=first["PATH"]))
+            self.assertTrue(path.samefile(self.command(a / tool)))
         self.assertIn("37.0.0", self.mise("exec", "--", "emulator").stdout)
         self.configure(ndk="30.0.1", emulator="35.0.0")
         self.mise("install")
@@ -96,7 +88,7 @@ class IntegrationTests(MiseTestCase):
         self.configure()
         self.mise("install")
         root = self.sdk
-        adb = root / "platform-tools/adb"
+        adb = self.command(root / "platform-tools/adb")
         self.write_config({"platform-tools": "37.0.1"})
         self.mise("install")
         self.assertNotIn("ANDROID_HOME", self.environment_values())
@@ -135,7 +127,9 @@ class IntegrationTests(MiseTestCase):
         ):
             self.assertIn(version, self.mise("exec", "--", "emulator", cwd=project).stdout)
             sdkmanager = Path(shutil.which("sdkmanager", path=env["PATH"]))
-            self.assertTrue(sdkmanager.samefile(root / "cmdline-tools/24.0/bin/sdkmanager"))
+            self.assertTrue(
+                sdkmanager.samefile(self.command(root / "cmdline-tools/24.0/bin/sdkmanager"))
+            )
         self.mise("unuse", "android:sdk", cwd=projects[0])
         self.assertFalse(roots[0].exists())
         self.assertIn("24.0", self.mise("exec", "--", "sdkmanager", cwd=projects[1]).stdout)
@@ -229,6 +223,7 @@ class IntegrationTests(MiseTestCase):
             self.assertNotIn("TOML parse error", result.stderr)
         self.assertFalse(self.calls())
 
+    @unittest.skipIf(WINDOWS, "Windows always uses the identity layout")
     def test_requires_identity(self):
         self.config.write_text(self.config.read_text().replace('install_layout="identity"', ""))
         self.assertIn("install_layout", self.mise("install", check=False).stderr)
@@ -333,6 +328,7 @@ class IntegrationTests(MiseTestCase):
         expected = hashlib.sha1(sample.LICENSE.encode()).hexdigest()
         self.assertIn(expected, (self.sdk / "licenses/test-license").read_text().splitlines())
 
+    @unittest.skipIf(WINDOWS, "Uses Unix process groups")
     def test_killed_install_recovers_without_removing_live_packages(self):
         self.write_config({"build-tools": "36.0.0"})
         self.mise("install")
@@ -342,11 +338,11 @@ class IntegrationTests(MiseTestCase):
         marker = self.root / "home/interrupted"
         installer.write_text(
             original.replace(
-                "assert(os.rename(source, target))",
-                "assert(os.rename(source, target))\n"
+                "archiver.decompress(archive, target, { strip_components = 1 })",
+                "archiver.decompress(archive, target, { strip_components = 1 })\n"
                 'if package.package=="ndk/30.0.1" then\n'
-                ' common.atomic(os.getenv("HOME").."/interrupted","ready")\n'
-                ' common.exec({"sleep","60"})\nend',
+                ' common.write(os.getenv("HOME").."/interrupted","ready")\n'
+                ' require("cmd").exec("sleep 60")\nend',
             )
         )
         with subprocess.Popen(
@@ -376,9 +372,9 @@ class IntegrationTests(MiseTestCase):
         self.assertIn("30.0.1", self.mise("exec", "--", "ndk-build").stdout)
 
     def test_installs_without_hard_links(self):
-        cp = self.bin / "cp"
-        cp.write_text('#!/bin/sh\n[ "$1" = -RPl ] && exit 1\nexec /bin/cp "$@"\n')
-        cp.chmod(0o755)
+        host = self.plugin / "lib/host.lua"
+        stub = "function unix.share() error('unsupported') end\nwindows.share = unix.share\n"
+        host.write_text(host.read_text().replace("return RUNTIME", stub + "return RUNTIME"))
         self.configure()
         self.mise("install")
         self.assertFalse(self.stored())
@@ -391,6 +387,7 @@ class IntegrationTests(MiseTestCase):
         self.mise("install")
         self.assertTrue((self.sdk / "platforms/android-36/package.xml").is_file())
 
+    @unittest.skipIf(WINDOWS, "Uses shell scripts")
     def test_android_java_python_and_bash_are_not_used(self):
         marker = self.root / "unexpected-command"
         for name in ["android", "java", "python", "python3", "bash", "tar"]:
@@ -402,6 +399,7 @@ class IntegrationTests(MiseTestCase):
         self.environment_values()
         self.assertFalse(marker.exists())
 
+    @unittest.skipIf(WINDOWS, "Windows packages have no symbolic links")
     def test_ndk_symbolic_links_and_executable_permissions_are_preserved(self):
         with zipfile.ZipFile(self.archive("ndk/30.0.1", "30.0.1"), "a") as archive:
             binary = zipfile.ZipInfo("content/bin/clang-real")

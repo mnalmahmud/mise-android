@@ -9,7 +9,7 @@ Install Android SDKs and individual Android tools with [mise](https://mise.jdx.d
 ## Requirements
 
 - mise 2026.11.15 or later
-- Linux x64, or macOS on Intel or Apple Silicon
+- Linux x64, Windows x64 or macOS
 
 ## Get started
 
@@ -144,8 +144,8 @@ once on disk through hard links in `$MISE_DATA_DIR/android/store`. Removing an
 SDK keeps packages that another one uses. If the filesystem doesn't support hard
 links, each SDK keeps its own copy.
 
-Package files are read-only because an edit would affect every SDK using them.
-Change versions in `mise.toml`, not inside the SDK folder.
+Don't edit files inside an SDK folder, because every SDK using that package would
+change. On Linux and macOS they are read-only. Change versions in `mise.toml`.
 
 Every download is checked against the checksum in Google's package list.
 

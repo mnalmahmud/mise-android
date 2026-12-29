@@ -3,8 +3,22 @@ local xml = require("xml")
 local archiver = require("archiver")
 local checksum = require("checksum")
 local file = require("file")
+local host = require("host")
 local http = require("http")
 local M = {}
+
+local function copy(source, target)
+	local input, output = assert(io.open(source, "rb")), assert(io.open(target, "wb"))
+	for block in
+		function()
+			return input:read(1048576)
+		end
+	do
+		assert(output:write(block))
+	end
+	input:close()
+	assert(output:close())
+end
 
 local function download(package)
 	local item = package.download
@@ -30,64 +44,48 @@ local function download(package)
 		return archive
 	end
 	-- Concurrent installations and separate mise data folders can share this cache.
-	local temporary = common.temp(directory)
+	file.mkdir(directory)
+	local temporary = directory .. "/" .. common.unique()
 	local ok, message = pcall(function()
 		print("Downloading " .. item.url)
 		local source = common.local_path(item.url)
 		if source then
-			common.exec({ "cp", source, temporary })
+			copy(source, temporary)
 		else
 			http.download_file({ url = item.url }, temporary)
 		end
 		if not valid(temporary) then
 			error("Archive checksum or size mismatch for " .. package.package)
 		end
-		assert(os.rename(temporary, archive))
+		file.move(temporary, archive)
 	end)
-	os.remove(temporary)
+	common.remove(temporary)
 	if not ok then
 		error(message)
 	end
 	return archive
 end
 
-local function package_root(directory)
-	if file.exists(directory .. "/source.properties") then
-		return directory
-	end
-	local root
-	for _, child in ipairs(file.list(directory)) do
-		if file.stat(child).is_dir and file.exists(child .. "/source.properties") then
-			if root then
-				error("Archive contains multiple Android packages")
+-- Android tools recognize a license by the SHA-1 of its text.
+function M.accept_licenses(packages, root)
+	local digests, files = {}, {}
+	for _, name in ipairs(common.keys(packages)) do
+		local license = packages[name].license
+		if license then
+			assert(license.text and license.text ~= "", "Package list is missing the license text for " .. name)
+			if not digests[license.text] then
+				local source = root .. "/" .. common.unique()
+				common.write(source, license.text)
+				digests[license.text] = checksum.digest(source, "sha1")
+				common.remove(source)
+				files[license.id] = (files[license.id] or "") .. digests[license.text] .. "\n"
 			end
-			root = child
 		end
 	end
-	return assert(root, "Archive is missing Android source.properties")
-end
-
-function M.accept_license(package, root)
-	local license = package.license
-	if not license then
-		return
+	file.mkdir(root .. "/licenses")
+	for id, content in pairs(files) do
+		common.write(root .. "/licenses/" .. id, content)
 	end
-	if type(license.text) ~= "string" or license.text == "" then
-		error("Package list is missing the license text for " .. package.package)
-	end
-	local path = root .. "/licenses/" .. license.id
-	local text = file.exists(path) and file.read(path) or ""
-	-- mise only hashes files, so write the license text to one first.
-	local source = common.temp(root)
-	common.atomic(source, license.text)
-	local digest = checksum.digest(source, "sha1")
-	os.remove(source)
-	for line in text:gmatch("[^\r\n]+") do
-		if line == digest then
-			return
-		end
-	end
-	common.atomic(path, text .. ((text == "" or text:sub(-1) == "\n") and "" or "\n") .. digest .. "\n")
 end
 
 local function verify(directory, package)
@@ -109,40 +107,19 @@ local function verify(directory, package)
 	end
 end
 
-function M.unpack(package, root)
+function M.unpack(package, target)
 	local archive = download(package)
-	local temporary = common.temp_dir(root)
 	print("Unpacking " .. package.package)
-	archiver.decompress(archive, temporary)
-	local source = package_root(temporary)
-	verify(source, package)
-	common.atomic(source .. "/package.xml", package.metadata)
-	-- Installations share these files, so an edit in one would change them all.
-	common.exec({
-		"find",
-		source,
-		"-type",
-		"d",
-		"-exec",
-		"chmod",
-		"u+w",
-		"{}",
-		"+",
-		"-o",
-		"-type",
-		"f",
-		"-exec",
-		"chmod",
-		"a-w",
-		"{}",
-		"+",
-	})
-	local target = root .. "/" .. package.package
-	file.mkdir(assert(target:match("^(.*)/[^/]+$")))
-	assert(os.rename(source, target))
-	if source ~= temporary then
-		common.remove(temporary)
+	-- Most archives hold a single folder. CMake's has its files at the top.
+	archiver.decompress(archive, target, { strip_components = 1 })
+	if not file.exists(target .. "/source.properties") then
+		common.remove(target)
+		archiver.decompress(archive, target)
 	end
+	assert(file.exists(target .. "/source.properties"), "Archive is missing Android source.properties")
+	verify(target, package)
+	common.write(target .. "/package.xml", package.metadata())
+	host.protect(target)
 end
 
 return M

@@ -19,7 +19,6 @@ class LiveTests(MiseTestCase):
     def test_install(self):
         self.mise("install")
         self.assertIn("Android Debug Bridge", self.mise("exec", "--", "adb", "version").stdout)
-        self.assertIn(
-            "Android Asset Packaging Tool", self.mise("exec", "--", "aapt2", "version").stdout
-        )
+        aapt2 = self.mise("exec", "--", "aapt2", "version")
+        self.assertIn("Android Asset Packaging Tool", aapt2.stdout + aapt2.stderr)
         self.assertTrue((self.sdk / "platforms/android-36/android.jar").is_file())

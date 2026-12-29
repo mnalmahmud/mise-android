@@ -3,11 +3,8 @@
 -- packages appear and disappear with a single rename.
 local common = require("common")
 local file = require("file")
+local host = require("host")
 local M = {}
-
-local function root()
-	return common.data() .. "/store"
-end
 
 -- Include the archive digest so different hosts and repositories can coexist.
 function M.key(package)
@@ -16,75 +13,72 @@ function M.key(package)
 	return key
 end
 
-local function link(source, target)
-	file.mkdir(target)
-	return (pcall(common.exec, { "cp", "-RPl", source .. "/.", target }))
+-- Link stored packages into { key = target } folders. Returns the keys that must
+-- be unpacked instead.
+function M.attach(store, targets)
+	local folders, missing = {}, {}
+	for _, key in ipairs(common.keys(targets)) do
+		if file.exists(store .. "/" .. key) then
+			folders[#folders + 1] = { key = key, source = store .. "/" .. key, target = targets[key] }
+		else
+			missing[key] = true
+		end
+	end
+	if #folders > 0 then
+		local shared = pcall(host.share, folders)
+		for _, pair in ipairs(folders) do
+			-- If the source is gone, a concurrent prune may have cut the copy short.
+			if not shared or not file.exists(pair.source) then
+				common.remove(pair.target)
+				missing[pair.key] = true
+			end
+		end
+	end
+	return missing
 end
 
--- Returns false when the package must be unpacked instead.
-function M.attach(key, target)
-	local source = root() .. "/" .. key
-	if not file.exists(source) then
-		return false
+-- Add the packages in { key = target } folders to the store. Without hard links,
+-- such as across filesystems, installations keep their own copies.
+function M.publish(store, targets)
+	local folders, taken = {}, {}
+	for _, key in ipairs(common.keys(targets)) do
+		folders[#folders + 1] = { key = key, source = targets[key], target = store .. "/" .. common.unique() }
 	end
-	-- If the source is gone afterwards, a concurrent prune may have cut the copy short.
-	if link(source, target) and file.exists(source) then
-		return true
-	end
-	common.remove(target)
-	return false
-end
-
--- Without hard links, such as across filesystems, installations keep their own copies.
-function M.publish(key, target)
-	local temporary = common.temp_dir(root())
-	local linked = link(target, temporary)
-	if linked and os.rename(temporary, root() .. "/" .. key) then
+	if #folders == 0 then
 		return
 	end
-	common.remove(temporary)
-	-- Another process published this package first. Share its copy.
-	local shared = target .. ".shared"
-	if linked and M.attach(key, shared) then
-		common.remove(target)
-		assert(os.rename(shared, target))
+	file.mkdir(store)
+	local shared = pcall(host.share, folders)
+	for _, pair in ipairs(folders) do
+		if not shared or not os.rename(pair.target, store .. "/" .. pair.key) then
+			common.remove(pair.target)
+			taken[pair.key] = shared and pair.source .. ".shared" or nil
+		end
+	end
+	-- Another process published these first. Share its copies.
+	local missing = M.attach(store, taken)
+	for key, folder in pairs(taken) do
+		if not missing[key] then
+			common.remove(targets[key])
+			assert(os.rename(folder, targets[key]))
+		end
 	end
 end
 
-local function prune()
-	local found =
-		common.exec({ "find", root(), "-mindepth", "2", "-maxdepth", "2", "-name", "source.properties", "-links", "1" })
-	for package in found:gmatch("([^\n]+)/source%.properties") do
-		local trash = common.temp_dir(root())
-		os.rename(package, trash)
-		common.remove(trash)
-	end
-	-- Interrupted processes can leave temporary folders behind.
-	common.exec({
-		"find",
-		root(),
-		"-mindepth",
-		"1",
-		"-maxdepth",
-		"1",
-		"-name",
-		".mise-android.*",
-		"-mtime",
-		"+1",
-		"-exec",
-		"rm",
-		"-rf",
-		"{}",
-		"+",
-	})
-end
-
-function M.prune()
-	if not file.exists(root()) then
+function M.prune(store)
+	if not file.exists(store) then
 		return
 	end
-	-- Concurrent changes can interrupt the search. The next run retries.
-	local ok, message = pcall(prune)
+	-- Concurrent changes can interrupt this. The next run retries.
+	local ok, message = pcall(function()
+		for line in host.unused(store):gmatch("[^\r\n]+") do
+			local name = line:gsub("[/\\]source%.properties$", ""):match("[^/\\]+$")
+			local trash = store .. "/" .. common.unique()
+			if os.rename(store .. "/" .. name, trash) then
+				common.remove(trash)
+			end
+		end
+	end)
 	if not ok then
 		print("Skipped cleaning up unused Android packages: " .. tostring(message):match("^[^\n]*"))
 	end

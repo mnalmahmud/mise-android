@@ -75,6 +75,7 @@ def create_archives(directory):
                 entry = zipfile.ZipInfo("content/" + executable)
                 entry.external_attr = 0o100755 << 16
                 archive.writestr(entry, f"#!/bin/sh\nprintf '%s\\n' '{package}@{revision}'\n")
+                archive.writestr(f"content/{executable}.bat", f"@echo {package}@{revision}\r\n")
 
 
 def repository_xml(directory):
@@ -101,7 +102,7 @@ def repository_xml(directory):
             "cmake",
             "emulator",
         }
-        for host in ["linux", "macosx"] if native else [None]:
+        for host in ["linux", "macosx", "windows"] if native else [None]:
             archive = ET.SubElement(archives, "archive")
             if host:
                 ET.SubElement(archive, "host-os").text = host
