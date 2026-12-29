@@ -1,7 +1,7 @@
 -- A small XML reader for Android's package lists. No DTDs or external entities.
 local M = {}
 
-local function name(value)
+local function valid_name(value)
 	return value:match("^[%a_][%w_.:%-]*$") ~= nil
 end
 
@@ -129,7 +129,7 @@ function M.parse(source)
 					tag = tag:gsub("/%s*$", "")
 				end
 				local qualified, rest = tag:match("^([^%s]+)(.*)$")
-				if not qualified or not name(qualified) then
+				if not qualified or not valid_name(qualified) then
 					error("Invalid XML tag")
 				end
 				local node = {
@@ -140,8 +140,8 @@ function M.parse(source)
 					text = "",
 				}
 				while rest:find("%S") do
-					local key, separator, value, tail = rest:match("^%s+([^%s=]+)%s*=%s*(['\"])(.-)%2(.*)$")
-					if not key or not name(key) or node.attrs[key] ~= nil or value:find("<", 1, true) then
+					local key, _, value, tail = rest:match("^%s+([^%s=]+)%s*=%s*(['\"])(.-)%2(.*)$")
+					if not key or not valid_name(key) or node.attrs[key] ~= nil or value:find("<", 1, true) then
 						error("Invalid XML attribute")
 					end
 					node.attrs[key] = decode(value)

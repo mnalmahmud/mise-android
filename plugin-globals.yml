@@ -1,0 +1,12 @@
+# Globals that mise gives plugins, for selene.
+base: lua51
+globals:
+  PLUGIN:
+    any: true
+  RUNTIME:
+    any: true
+  assert: # Messages are optional; os.rename and test names already explain failures.
+    args:
+      - type: any
+      - type: any
+        required: false

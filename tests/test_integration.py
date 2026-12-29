@@ -1,131 +1,22 @@
-"""Exercise a real mise binary with local Android package lists and ZIP archives."""
+"""Install, activate and remove packages through a real mise binary."""
 
 import hashlib
-import importlib.util
-import json
 import os
 import shutil
+import signal
 import subprocess
-import tempfile
+import time
 import unittest
+import xml.etree.ElementTree as ET
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-PLUGIN = Path(__file__).resolve().parents[1]
-MISE = os.environ.get("MISE_BIN") or shutil.which("mise")
+from data import packages as sample
+from harness import MISE, MiseTestCase
 
 
-@unittest.skipUnless(MISE, "Install mise or set MISE_BIN to run the plugin tests")
-class MiseIntegrationTests(unittest.TestCase):
-    def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="mise android's $test ")
-        self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name).resolve()
-        self.bin = self.root / "executables with spaces"
-        self.bin.mkdir()
-        self.config = self.root / "mise.toml"
-        self.plugin = self.root / "plugin"
-        shutil.copytree(
-            PLUGIN,
-            self.plugin,
-            ignore=shutil.ignore_patterns(
-                ".git", ".venv", ".ruff_cache", "__pycache__", ".agents", ".aws", ".codex"
-            ),
-        )
-        sample_path = self.plugin / "tests/data/packages.py"
-        spec = importlib.util.spec_from_file_location("sample_packages", sample_path)
-        self.sample = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(self.sample)
-        self.archives = self.root / "package archives"
-        self.sample.create_archives(self.archives)
-        self.repository = self.root / "repository.xml"
-        self.refresh_metadata()
-        self.environment = {
-            "HOME": str(self.root / "home"),
-            "PATH": str(self.bin) + os.pathsep + os.defpath,
-            "XDG_CONFIG_HOME": str(self.root / "config"),
-            "XDG_CACHE_HOME": str(self.root / "xdg-cache"),
-            "XDG_DATA_HOME": str(self.root / "xdg-data"),
-            "XDG_STATE_HOME": str(self.root / "xdg-state"),
-            "MISE_GLOBAL_CONFIG_FILE": str(self.config),
-            "MISE_DATA_DIR": str(self.root / "data"),
-            "MISE_CACHE_DIR": str(self.root / "cache"),
-            "MISE_STATE_DIR": str(self.root / "state"),
-            "MISE_TRUSTED_CONFIG_PATHS": str(self.root),
-            "MISE_YES": "1",
-            "MISE_BIN": str(Path(MISE).resolve()),
-        }
-        Path(self.environment["HOME"]).mkdir()
-        self.write_config()
-        self.mise("plugins", "link", "android", str(self.plugin))
-
-    def write_config(self, tools=None):
-        def toml(value):
-            if isinstance(value, dict):
-                return "{" + ",".join(f"{k}={toml(v)}" for k, v in value.items()) + "}"
-            if isinstance(value, list):
-                return "[" + ",".join(map(toml, value)) + "]"
-            return json.dumps(value)
-
-        tools = tools if tools is not None else {"sdk": {"version": "36", "ndk": "30.0.1"}}
-        lines = ["[settings]", "experimental=true", 'install_layout="identity"', "[tools]"]
-        for tool, value in tools.items():
-            values = value if isinstance(value, list) else [value]
-            entries = []
-            for entry in values:
-                options = {"version": entry} if isinstance(entry, str) else dict(entry)
-                options["repository_url"] = self.repository.as_uri()
-                entries.append(toml(options))
-            value = "[" + ",".join(entries) + "]" if isinstance(value, list) else entries[0]
-            lines.append(f'"android:{tool}"={value}')
-        self.config.write_text("\n".join(lines) + "\n")
-
-    @property
-    def sdk(self):
-        return Path(self.environment_values()["ANDROID_HOME"])
-
-    def stored(self):
-        """Return the shared packages, without revisions and digests."""
-        store = self.root / "data/android/store"
-        return {p.parent.name.rsplit("-", 2)[0] for p in store.glob("*/source.properties")}
-
-    def calls(self):
-        return list((self.root / "cache").rglob("package.zip"))
-
-    def refresh_metadata(self):
-        self.repository.write_bytes(self.sample.repository_xml(self.archives))
-
-    def archive(self, package, revision):
-        return self.sample.archive_path(self.archives, package, revision)
-
-    def replace_archive(self, package, revision, files):
-        import zipfile
-
-        path = self.archive(package, revision)
-        with zipfile.ZipFile(path, "w") as archive:
-            for name, content in files.items():
-                archive.writestr(name, content)
-        self.refresh_metadata()
-
-    def mise(self, *arguments, check=True):
-        result = subprocess.run(
-            [MISE, *arguments],
-            cwd=self.root,
-            env=self.environment,
-            text=True,
-            capture_output=True,
-            timeout=120,
-            check=False,
-        )
-        if check and result.returncode:
-            self.fail(f"mise {' '.join(arguments)} failed:\n{result.stdout}\n{result.stderr}")
-        return result
-
-    def environment_values(self):
-        return json.loads(self.mise("env", "--json").stdout)
-
-    def configure(self, **options):
-        self.write_config({"sdk": {"version": "36", **options}})
-
+class IntegrationTests(MiseTestCase):
     def test_defaults(self):
         self.configure()
         self.mise("install")
@@ -143,8 +34,6 @@ class MiseIntegrationTests(unittest.TestCase):
         self.assertFalse((root / "platform-tools/adb").stat().st_mode & 0o222)
 
     def test_refresh_resolves_new_platform_tools_only_when_requested(self):
-        import xml.etree.ElementTree as ET
-
         self.configure()
         xml = ET.fromstring(self.repository.read_bytes())
         for package in xml.findall("remotePackage"):
@@ -211,9 +100,7 @@ class MiseIntegrationTests(unittest.TestCase):
         self.write_config({"platform-tools": "37.0.1"})
         self.mise("install")
         self.assertNotIn("ANDROID_HOME", self.environment_values())
-        self.assertTrue(
-            adb.samefile(shutil.which("adb", path=self.environment_values()["PATH"]))
-        )
+        self.assertTrue(adb.samefile(shutil.which("adb", path=self.environment_values()["PATH"])))
         self.mise("uninstall", "android:platform-tools")
         self.assertTrue(adb.exists())
         self.assertIn("platform-tools", self.stored())
@@ -230,54 +117,52 @@ class MiseIntegrationTests(unittest.TestCase):
         self.assertFalse(self.stored())
 
     def test_concurrent_projects(self):
-        from concurrent.futures import ThreadPoolExecutor
-
-        self.config.write_text("")
-        self.environment["MISE_GLOBAL_CONFIG_FILE"] = str(self.root / "global.toml")
-        projects = []
-        for version in ["35.0.0", "37.0.0"]:
-            project = self.root / version
-            project.mkdir()
-            self.config = project / "mise.toml"
-            self.configure(emulator=version)
-            projects.append(project)
-
-        def run(project, *args):
-            result = subprocess.run(
-                [MISE, *args],
-                cwd=project,
-                env=self.environment,
-                text=True,
-                capture_output=True,
-                timeout=90,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            return result.stdout
+        versions = ["35.0.0", "37.0.0"]
+        projects = self.projects(*({"emulator": version} for version in versions))
 
         def install(project):
-            run(project, "install")
-            return json.loads(run(project, "env", "--json"))
+            self.mise("install", cwd=project)
+            return self.environment_values(project)
 
         with ThreadPoolExecutor(2) as pool:
-            a, b = pool.map(install, projects)
-        roots = [Path(env["ANDROID_HOME"]) for env in (a, b)]
+            environments = list(pool.map(install, projects))
+        roots = [Path(env["ANDROID_HOME"]) for env in environments]
         self.assertNotEqual(*roots)
-        self.assertTrue(
-            (roots[0] / "cmdline-tools/24.0/lib/test.jar").samefile(
-                roots[1] / "cmdline-tools/24.0/lib/test.jar"
-            )
-        )
-        for project, env, root in zip(projects, [a, b], roots):
-            self.assertIn(project.name, run(project, "exec", "--", "emulator"))
-            self.assertTrue(
-                Path(shutil.which("sdkmanager", path=env["PATH"])).samefile(
-                    root / "cmdline-tools/24.0/bin/sdkmanager"
-                )
-            )
-        run(projects[0], "unuse", "android:sdk")
+        jars = [root / "cmdline-tools/24.0/lib/test.jar" for root in roots]
+        self.assertTrue(jars[0].samefile(jars[1]))
+        for project, version, env, root in zip(
+            projects, versions, environments, roots, strict=True
+        ):
+            self.assertIn(version, self.mise("exec", "--", "emulator", cwd=project).stdout)
+            sdkmanager = Path(shutil.which("sdkmanager", path=env["PATH"]))
+            self.assertTrue(sdkmanager.samefile(root / "cmdline-tools/24.0/bin/sdkmanager"))
+        self.mise("unuse", "android:sdk", cwd=projects[0])
         self.assertFalse(roots[0].exists())
-        self.assertIn("24.0", run(projects[1], "exec", "--", "sdkmanager"))
-        self.assertIn("37.0.0", run(projects[1], "exec", "--", "emulator"))
+        self.assertIn("24.0", self.mise("exec", "--", "sdkmanager", cwd=projects[1]).stdout)
+        self.assertIn("37.0.0", self.mise("exec", "--", "emulator", cwd=projects[1]).stdout)
+
+    def test_store_survives_concurrent_installs_and_removals(self):
+        projects = self.projects(
+            {"emulator": "35.0.0"},
+            {"emulator": "37.0.0"},
+            {"ndk": "30.0.1"},
+            {"ndk": "30.0.1", "emulator": "37.0.0"},
+        )
+
+        def cycle(project):
+            for _ in range(5):
+                self.mise("install", cwd=project)
+                self.assertIn("37.0.1", self.mise("exec", "--", "adb", cwd=project).stdout)
+                root = Path(self.environment_values(project)["ANDROID_HOME"])
+                self.assertEqual((root / "cmdline-tools/24.0/lib/test.jar").read_text(), "sample")
+                # Drop the links so another project's cleanup races the next install.
+                shutil.rmtree(root)
+
+        with ThreadPoolExecutor(4) as pool:
+            list(pool.map(cycle, projects))
+        self.write_config({"platform-tools": "37.0.1"})
+        self.mise("install", cwd=projects[-1])
+        self.assertEqual(self.stored(), {"platform-tools"})
 
     def test_failed_install_preserves_reused_packages(self):
         self.configure()
@@ -399,7 +284,6 @@ class MiseIntegrationTests(unittest.TestCase):
 
     def test_bad_checksum_is_rejected_before_sdk_changes(self):
         self.write_config({"sdk": "36"})
-        import xml.etree.ElementTree as ET
 
         root = ET.fromstring(self.repository.read_bytes())
         for node in root.findall("remotePackage"):
@@ -436,8 +320,6 @@ class MiseIntegrationTests(unittest.TestCase):
         self.assertFalse(self.stored())
 
     def test_package_metadata_and_license_records_are_written(self):
-        import xml.etree.ElementTree as ET
-
         self.configure(system_image="google_apis")
         self.mise("install")
         path = next((self.sdk / "system-images").glob("*/*/*/package.xml"))
@@ -448,13 +330,10 @@ class MiseIntegrationTests(unittest.TestCase):
         package = root.find("localPackage")
         self.assertTrue(package.attrib["path"].startswith("system-images;android-36;google_apis;"))
         self.assertEqual(package.find("dependencies/dependency").attrib["path"], "emulator")
-        expected = hashlib.sha1(self.sample.LICENSE.encode()).hexdigest()
+        expected = hashlib.sha1(sample.LICENSE.encode()).hexdigest()
         self.assertIn(expected, (self.sdk / "licenses/test-license").read_text().splitlines())
 
     def test_killed_install_recovers_without_removing_live_packages(self):
-        import signal
-        import time
-
         self.write_config({"build-tools": "36.0.0"})
         self.mise("install")
         self.configure(ndk="30.0.1")
@@ -524,8 +403,6 @@ class MiseIntegrationTests(unittest.TestCase):
         self.assertFalse(marker.exists())
 
     def test_ndk_symbolic_links_and_executable_permissions_are_preserved(self):
-        import zipfile
-
         with zipfile.ZipFile(self.archive("ndk/30.0.1", "30.0.1"), "a") as archive:
             binary = zipfile.ZipInfo("content/bin/clang-real")
             binary.external_attr = 0o100755 << 16
@@ -550,8 +427,6 @@ class MiseIntegrationTests(unittest.TestCase):
         self.assertEqual(self.mise("ls-remote", "android:test").stdout.strip(), "1")
 
     def test_failed_download_preserves_sdk(self):
-        import xml.etree.ElementTree as ET
-
         self.write_config({"sdk": "36"})
         self.mise("install")
         installed = self.sdk

@@ -1,53 +1,106 @@
 # Contributing
 
+## Report a bug
+
+Include your OS, mise version, relevant configuration and the command's output.
+Remove private paths and credentials first.
+
 ## Run the checks
 
-Use Python 3.10 or later for tests and mise 2026.10.19 or later for the Lua
-backend. Set `MISE_BIN` to test a particular mise executable.
+Install [mise](https://mise.jdx.dev/) 2026.11.15 or later, then run:
 
 ```sh
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements-dev.txt
-.venv/bin/python -m unittest discover -s tests -v
-.venv/bin/ruff check tests
-.venv/bin/ruff format --check tests
-mise exec stylua@2.5.2 -- stylua --check lib hooks metadata.lua tests/unit.lua
+mise run lint
+mise run test
 ```
 
-The tests link a copy of the plugin into a temporary mise installation.
-They use local XML and ZIP files and run the Lua checks inside mise.
-CI runs on Linux and macOS with the minimum and current stable mise versions.
+| Task | Does |
+| --- | --- |
+| `mise run lint` | Checks formatting and lints Lua, Python and the workflows |
+| `mise run format` | Fixes formatting |
+| `mise run test` | Runs the tests in parallel |
+| `mise run test:live` | Installs a real SDK from Google and accepts its license |
 
-## How installation works
+mise installs the pinned tools from `mise.toml`, plus any missing tools from your
+global configuration. Arguments after `--` go to pytest:
 
-1. The hooks call `lib/android.lua` to select packages and check dependencies.
-   `lib/settings.lua` validates settings. `lib/catalog.lua` and `lib/xml.lua`
-   read Google's package lists.
-2. `lib/installer.lua` checks archive sizes and digests, unpacks files and
-   writes Android metadata. Preserve Unix permissions and NDK symbolic links.
-3. `lib/sdk.lua` assembles the SDK inside mise's installation directory and
-   records its packages. `lib/store.lua` shares them between installations.
-4. Activation reads that installation's record. Use the actual installation
-   path for `ANDROID_HOME` and stable paths for commands. mise can redirect
-   version-based shortcuts when another project selects the same API level.
+```sh
+mise run test -- -k ndk
+```
 
-The store holds hard links to installed packages. A package whose
-`source.properties` has one link is unused and is removed after the next
-install or uninstall. Packages enter and leave the store with a single rename,
-so concurrent processes need no lock. A process that loses a race unpacks the
-package itself. Pruning can't damage an installation, which has its own links.
+Set `MISE_BIN` to test a particular mise executable.
 
-mise runs identical installations one at a time and clears interrupted ones
-before retrying. The plugin relies on both. The links under `android/paths`
-give each installation a stable command path.
+## Tests
 
-## Test changes
+Each test links a copy of the plugin into its own temporary mise installation
+and uses small local packages, so nothing is downloaded from Google.
 
-For package selection, test host architecture, release channels, missing
-versions and minimum dependencies. Resolve conflicts before downloading ZIPs.
-For installation changes, test two projects with different options for the
-same API. Keep both environments active, remove one installation and run
-commands from the other.
+| File | Holds |
+| --- | --- |
+| `tests/test_integration.py` | Tests that run mise commands |
+| `tests/unit.lua` | Checks of the Lua modules, run inside mise |
+| `tests/live.py` | Tests against Google's servers |
+| `tests/harness.py` | Shared setup and helpers |
+| `tests/data/` | Sample packages and package lists |
 
-Include the OS, mise version, relevant configuration and command output in
-bug reports. Remove private paths and credentials before sharing logs.
+- For package selection, cover host architecture, release channels, missing
+  versions and minimum dependencies.
+- For installation, cover two projects with different options for the same API.
+  Remove one and check that the other still works.
+
+## How it works
+
+| Module | Does |
+| --- | --- |
+| `lib/android.lua` | Selects packages and checks dependencies |
+| `lib/settings.lua` | Validates settings |
+| `lib/catalog.lua`, `lib/xml.lua` | Read Google's package lists |
+| `lib/installer.lua` | Downloads, verifies and unpacks archives |
+| `lib/sdk.lua` | Installs, activates and removes SDK folders |
+| `lib/store.lua` | Shares packages between installations |
+| `lib/common.lua` | Shared helpers |
+
+**Installing.** All packages and dependencies are resolved before anything is
+downloaded. Packages already in the store are linked into the SDK folder and the
+rest are unpacked there. New packages join the store only after the whole
+installation is valid.
+
+**Sharing.** The store holds hard links to installed packages. A package whose
+`source.properties` has one link is unused, and the next install or uninstall
+removes it. Packages enter and leave the store with a single rename, so
+concurrent processes need no lock. A process that loses a race unpacks the
+package itself. Cleaning the store can't damage an installation, which has its
+own links.
+
+**Activating.** This only reads the installation's `.mise-android.json`. mise
+rewrites `PATH` entries to a version link that another project can redirect, so
+`PATH` uses the links in `android/paths` instead.
+
+**What mise provides.** mise runs identical installations one at a time and
+clears interrupted ones before retrying. The plugin relies on both, and the
+tests cover them. mise 2026.11.15 is the first version that keeps the NDK's
+symbolic links when unpacking.
+
+## Continuous integration
+
+| Workflow | Runs |
+| --- | --- |
+| CI | On pull requests and `main`: linters once, tests on Linux and macOS with the minimum and latest mise |
+| Live tests | Weekly, to catch changes on Google's side |
+| Release | On version tags |
+
+Dependabot updates the GitHub Actions and Python packages. Update the tools in
+`mise.toml` by hand.
+
+## Release
+
+1. Set the new version in `metadata.lua` and merge it to `main`.
+2. Start the Live tests workflow and wait for it to pass.
+3. Push a matching annotated tag. Its message becomes the release notes:
+
+   ```sh
+   git tag -a v0.2.0 --cleanup=whitespace
+   git push origin v0.2.0
+   ```
+
+The Release workflow runs CI again before publishing.

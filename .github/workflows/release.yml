@@ -1,0 +1,35 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    name: Publish release
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify tag matches metadata.lua
+        run: grep -Fq "version = \"${TAG#v}\"" metadata.lua
+      - name: Fetch tag message # Checkout only fetches the commit.
+        run: git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+      - name: Create GitHub release
+        run: gh release create "$TAG" --verify-tag --notes-from-tag

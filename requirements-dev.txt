@@ -1,1 +1,2 @@
-ruff==0.14.0
+pytest==9.2.0
+pytest-xdist==3.9.0

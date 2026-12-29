@@ -41,7 +41,7 @@ def add_dependencies(node, package):
             parent = ET.SubElement(node, "dependencies")
         dependency = ET.SubElement(parent, "dependency", path=name)
         minimum = ET.SubElement(dependency, "min-revision")
-        for key, part in zip(["major", "minor", "micro"], revision.split(".")):
+        for key, part in zip(["major", "minor", "micro"], revision.split("."), strict=False):
             ET.SubElement(minimum, key).text = part
 
 
@@ -87,7 +87,7 @@ def repository_xml(directory):
         add_dependencies(remote, package)
         version = ET.SubElement(remote, "revision")
         base, _, preview = revision.partition("-")
-        for name, value in zip(["major", "minor", "micro"], base.split(".")):
+        for name, value in zip(["major", "minor", "micro"], base.split("."), strict=False):
             ET.SubElement(version, name).text = value
         if preview:
             ET.SubElement(version, "preview").text = preview.split(".")[-1]

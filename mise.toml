@@ -1,0 +1,28 @@
+[tools]
+actionlint = "1.7.12"
+"aqua:Kampfkarren/selene" = "0.33.0"
+ruff = "0.17.8"
+stylua = "2.5.2"
+uv = "0.14.0"
+
+[tasks.test]
+description = "Run the tests with the mise on PATH, or MISE_BIN"
+run = "uv run --no-project --with-requirements requirements-dev.txt pytest"
+
+[tasks."test:live"]
+description = "Install a real SDK from Google, accepting its license"
+run = "uv run --no-project --with-requirements requirements-dev.txt pytest tests/live.py"
+
+[tasks.lint]
+description = "Check formatting and lint Lua, Python and the workflows"
+run = [
+    "stylua --check lib hooks metadata.lua tests",
+    "selene lib hooks metadata.lua tests",
+    "ruff format --check tests",
+    "ruff check tests",
+    "actionlint",
+]
+
+[tasks.format]
+description = "Format Lua and Python"
+run = ["stylua lib hooks metadata.lua tests", "ruff check --fix tests", "ruff format tests"]

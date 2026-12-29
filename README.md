@@ -2,11 +2,17 @@
 
 Install Android SDKs and individual Android tools with [mise](https://mise.jdx.dev/).
 
-## Get started
+- Pin the SDK, NDK, Build Tools and emulator per project in `mise.toml`.
+- Get `ANDROID_HOME`, `ANDROID_NDK_HOME` and `PATH` set for you.
+- Store packages once, however many projects use them.
 
-Use mise 2026.10.19 or later on Linux x64 or macOS (Intel or Apple Silicon).
-The plugin uses mise's Lua runtime and standard Unix commands.
-Some Android commands and Gradle builds also require a JDK.
+## Requirements
+
+- mise 2026.11.15 or later
+- Linux x64, or macOS on Intel or Apple Silicon
+- A JDK for Gradle builds and some Android commands, such as `sdkmanager`
+
+## Get started
 
 Install the plugin once:
 
@@ -17,6 +23,8 @@ mise plugins install vfox-backend:android https://github.com/mnalmahmud/mise-and
 Add this to your project's `mise.toml`:
 
 ```toml
+min_version = "2026.11.15"
+
 [settings]
 experimental = true
 install_layout = "identity"
@@ -29,37 +37,51 @@ minimum_release_age_excludes = ["android:*"]
 "android:sdk" = "36"
 ```
 
+Then install the SDK and try it:
+
 ```sh
 mise install
 mise exec -- adb version
 ```
 
 This installs the Android 36 platform, Build Tools, Platform Tools and
-Command-Line Tools. mise sets `ANDROID_HOME` and adds the tools to `PATH`.
+Command-Line Tools.
 
-The [identity layout](https://mise.jdx.dev/dev-tools/install-layout) lets mise
-keep different configurations of the same API level side by side. This setting
-applies to every tool in the project. The release-age exclusion is optional.
-It silences warnings for Android packages because Google's lists omit release dates.
+> [!IMPORTANT]
+> Installing a package records acceptance of its license. Review the
+> [Android SDK terms](https://developer.android.com/studio/terms) first.
 
-Installing a package records acceptance of its included license. Review the
-[Android SDK terms](https://developer.android.com/studio/terms) before installing.
+The plugin needs mise's experimental
+[identity layout](https://mise.jdx.dev/dev-tools/install-layout), which keeps
+different configurations of the same API level side by side. It applies to every
+tool in the project. The release-age exclusion is optional. It silences warnings
+caused by Google's lists having no release dates.
+
+To stay on one version of the plugin, end both plugin URLs with a release tag,
+such as `#v0.2.0`.
 
 ## Choose tools
 
-Replace the SDK entry in `[tools]` to add native build tools:
+Replace the SDK entry in `[tools]` to add more tools:
 
 ```toml
 "android:sdk" = { version = "36", ndk = "30.0.16248370", cmake = "3.22.1" }
 ```
 
-The selected NDK sets `ANDROID_NDK_HOME`. You can also set `build_tools`,
-`cmdline_tools` and `emulator`. Use an exact package version or `"latest"`.
+| Setting | Selects | Default |
+| --- | --- | --- |
+| `build_tools` | Build Tools | Newest for the API level |
+| `cmdline_tools` | Command-Line Tools | Newest |
+| `ndk` | NDK | Not installed |
+| `cmake` | CMake | Not installed |
+| `emulator` | Emulator | Installed if a system image needs it |
+| `system_image` | [System images](#test-on-an-emulator) | Not installed |
+| `channel` | `"stable"`, `"beta"` or `"canary"` releases | `"stable"` |
+| `repository_url` | A trusted `https://` or local `file://` package list, also used for images | Google's lists |
 
-By default, Build Tools uses the newest stable release matching the API's
-major version, falling back to the newest stable release available.
-If Gradle requires a particular version, set `build_tools` explicitly.
-Platform Tools and Command-Line Tools default to the newest stable release.
+Tool settings take an exact version or `"latest"`. If no Build Tools release
+matches the API's major version, the newest one is used. Set `build_tools` when
+Gradle requires a particular version. Platform Tools are always the newest.
 
 ## Test on an emulator
 
@@ -67,11 +89,8 @@ Platform Tools and Command-Line Tools default to the newest stable release.
 "android:sdk" = { version = "36", system_image = "google_apis" }
 ```
 
-This selects the latest matching image for API 36 and your CPU. The plugin
-installs the emulator when the image requires it. An explicit emulator version
-must meet every image's minimum requirement.
-
-To compile against API 36 and test on several Android versions:
+This selects the latest matching image for API 36 and your CPU, along with the
+emulator it needs. To compile against API 36 and test on several versions:
 
 ```toml
 "android:sdk" = {
@@ -83,74 +102,72 @@ To compile against API 36 and test on several Android versions:
 }
 ```
 
-Each image defaults to the SDK's API level, `google_apis` and the host
-architecture. Set `arch` to select a specific image, such as `"x86_64"` or
-`"arm64-v8a"`. The Play Store variant includes Google Play.
-Use Android Studio or `avdmanager` to create a virtual device.
+Each image accepts:
+
+| Setting | Values | Default |
+| --- | --- | --- |
+| `api` | An API level | The SDK's API level |
+| `variant` | Such as `"google_apis"`, or `"google_apis_playstore"` for Google Play | `"google_apis"` |
+| `arch` | `"x86_64"`, `"arm64-v8a"`, `"x86"` or `"armeabi-v7a"` | Your CPU |
+
+Create virtual devices with Android Studio or `avdmanager`.
 
 ## Install individual tools
 
-For device management with `adb` and `fastboot`, use this instead of the SDK:
+If you only need `adb` and `fastboot`, install Platform Tools instead of an SDK:
 
 ```toml
 [tools]
 "android:platform-tools" = "latest"
 ```
 
-Other standalone tools are `android:ndk`, `android:build-tools`,
-`android:cmdline-tools` and `android:emulator`. They add their commands to
-`PATH` and leave `ANDROID_HOME` to the SDK. Standalone Command-Line Tools
-have their own directory. Use `sdkmanager --sdk_root=PATH` to target another SDK.
+`android:ndk`, `android:build-tools`, `android:cmdline-tools` and
+`android:emulator` work the same way. They add their commands to `PATH` and
+don't set `ANDROID_HOME`. To manage another SDK with a standalone `sdkmanager`,
+pass `--sdk_root=PATH`.
 
-## Versions and updates
+## Update and remove
 
-```sh
-mise ls-remote android:sdk
-mise ls-remote android:ndk
-mise install --force android:sdk
-```
+| Command | Does |
+| --- | --- |
+| `mise ls-remote android:ndk` | Lists available versions |
+| `mise install --force android:sdk` | Reinstalls the SDK with the newest automatic versions |
+| `mise unuse android:sdk` | Removes the SDK from the project, and from disk if nothing else uses it |
+| `mise uninstall android:ndk@30.0.16248370` | Removes a standalone tool |
 
-The last command removes and reinstalls the selected SDK, refreshing automatic
-versions. A failed refresh can leave that configuration uninstalled. Google
-sometimes removes older emulator and Platform Tools releases from its lists.
+- If a forced reinstall fails, that SDK is left uninstalled.
+- Google sometimes removes older emulator and Platform Tools releases.
+- `mise uninstall android:sdk@36` can match several configurations of API 36.
+  Prefer `mise unuse`, one project at a time.
 
-For previews, set `channel` to `"beta"` or `"canary"` (default `"stable"`).
-`repository_url` selects a trusted HTTPS or local
-`file://` package list for all requested components, including images.
+## How packages are shared
 
-## Sharing and removal
+Projects with the same configuration use the same SDK folder. Different
+configurations get separate folders, but packages they have in common are stored
+once on disk through hard links in `$MISE_DATA_DIR/android/store`. Removing an
+SDK keeps packages that another one uses. If the filesystem doesn't support hard
+links, each SDK keeps its own copy.
 
-Projects with the same mise configuration reuse an installation. Different
-configurations get separate SDK folders. Packages they have in common are
-stored once on disk through hard links in `$MISE_DATA_DIR/android/store`.
-If the filesystem doesn't support that, each SDK keeps its own copy.
 Package files are read-only because an edit would affect every SDK using them.
-Switching projects only reads the installed configuration. An existing `sdk.dir` in `local.properties` can
-direct Gradle to another SDK.
+Change versions in `mise.toml` rather than with Android Studio or `sdkmanager`.
 
-Manage versions through mise. Android Studio and SDK management commands can
-write into the selected SDK. Google's Command-Line Tools 24 delegates
-`sdkmanager` to Android CLI and may download it on first use. The plugin
-downloads archives directly and verifies Google's checksums.
+Every download is checked against the checksum in Google's package list.
 
-```sh
-mise uninstall android:ndk@30.0.16248370
-```
+## Troubleshooting
 
-This removes the standalone installation. An SDK that uses the same NDK keeps
-it. The plugin removes shared files when the last installation using them is
-removed. Cached ZIP files can be reused for future installs.
+**`Set experimental = true and install_layout = "identity"`**: add both settings
+from [Get started](#get-started).
 
-When several SDKs share an API level, `mise uninstall android:sdk@36` can
-match multiple installations. Use `mise unuse android:sdk` to remove the
-project's configuration entry and let mise remove unused installations.
-Run `mise unuse` one project at a time. Concurrent commands can select the
-same installation for removal.
+**`module 'checksum' not found`**: update mise to 2026.11.15 or later.
 
-## Development
+**Gradle uses another SDK**: remove `sdk.dir` from the project's
+`local.properties`. It can take priority over `ANDROID_HOME`.
 
-See [Contributing](CONTRIBUTING.md) for local tests and implementation details.
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for tests, implementation details and
+releases.
 
 ## License
 
-[MIT](LICENSE). Android packages retain their own licenses.
+[MIT](LICENSE). Android packages have their own licenses.
