@@ -10,7 +10,6 @@ Install Android SDKs and individual Android tools with [mise](https://mise.jdx.d
 
 - mise 2026.11.15 or later
 - Linux x64, or macOS on Intel or Apple Silicon
-- A JDK for Gradle builds and some Android commands, such as `sdkmanager`
 
 ## Get started
 
@@ -110,8 +109,6 @@ Each image accepts:
 | `variant` | Such as `"google_apis"`, or `"google_apis_playstore"` for Google Play | `"google_apis"` |
 | `arch` | `"x86_64"`, `"arm64-v8a"`, `"x86"` or `"armeabi-v7a"` | Your CPU |
 
-Create virtual devices with Android Studio or `avdmanager`.
-
 ## Install individual tools
 
 If you only need `adb` and `fastboot`, install Platform Tools instead of an SDK:
@@ -123,8 +120,7 @@ If you only need `adb` and `fastboot`, install Platform Tools instead of an SDK:
 
 `android:ndk`, `android:build-tools`, `android:cmdline-tools` and
 `android:emulator` work the same way. They add their commands to `PATH` and
-don't set `ANDROID_HOME`. To manage another SDK with a standalone `sdkmanager`,
-pass `--sdk_root=PATH`.
+don't set `ANDROID_HOME`.
 
 ## Update and remove
 
@@ -149,7 +145,7 @@ SDK keeps packages that another one uses. If the filesystem doesn't support hard
 links, each SDK keeps its own copy.
 
 Package files are read-only because an edit would affect every SDK using them.
-Change versions in `mise.toml` rather than with Android Studio or `sdkmanager`.
+Change versions in `mise.toml`, not inside the SDK folder.
 
 Every download is checked against the checksum in Google's package list.
 
